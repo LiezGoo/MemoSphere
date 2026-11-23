@@ -1,4 +1,4 @@
-# MemoSphere (Alaala)
+# MemoSphere
 
 MemoSphere is a personal diary application with writing assistance, voice transcription, media attachments, AI chat, and owner-controlled legacy sharing. This repository contains a Next.js frontend, an Express API, and a Prisma schema for MySQL.
 
