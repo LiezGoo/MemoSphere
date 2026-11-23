@@ -2,7 +2,7 @@
 
 import { ArrowLeft, BookOpen, FileText, Image as ImageIcon, Music2, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { ApiError, beneficiaryPortalService, type BeneficiaryPortalEntry, type BeneficiaryPortalOverview, type BeneficiaryPortalPolicy } from '@/services/api';
+import { ApiError, beneficiaryPortalService, type BeneficiaryPortalEntry, type BeneficiaryPortalOverview } from '@/services/api';
 
 type Section = 'overview' | 'memories' | 'photos' | 'voice' | 'music' | 'letters' | 'documents' | 'assistant';
 const sections: { id: Section; label: string; icon: typeof BookOpen }[] = [

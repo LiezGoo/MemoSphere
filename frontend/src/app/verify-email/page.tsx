@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import AuthShell from '@/components/auth-shell';
 import { legacyVerificationService, ApiError } from '@/services/api';
 
 export default function VerifyEmailPage() {
@@ -24,5 +26,5 @@ export default function VerifyEmailPage() {
     verify.then(() => setMessage(purpose === 'decline' ? 'Invitation declined.' : 'Verified successfully.'))
       .catch((reason) => setMessage(reason instanceof ApiError ? reason.message : 'This link is invalid or expired.'));
   }, []);
-  return <main className="verify-email-page"><section className="panel"><h1>MemoSphere</h1><p role="status">{message}</p></section></main>;
+  return <AuthShell eyebrow="Email verification" title="MemoSphere" description="" footer={<Link href="/login">Log in</Link>}><p className="auth-verification-status" role="status">{message}</p></AuthShell>;
 }

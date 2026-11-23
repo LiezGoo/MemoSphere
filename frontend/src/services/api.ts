@@ -89,15 +89,6 @@ export const authService = {
   me: () => apiRequest<AuthMeResponse>('/api/auth/me'),
 };
 
-export type FaceChallenge = { challengeId: string; nonce: string; expiresAt: string };
-export const faceAuthService = {
-  challenge: (email: string) => apiRequest<{ success: true; data: FaceChallenge }>('/api/auth/face/challenge', { method: 'POST', body: JSON.stringify({ email }) }).then((result) => result.data),
-  verify: (payload: { challengeId: string; nonce: string; descriptor: number[] }) => apiRequest<AuthMeResponse>('/api/auth/face/verify', { method: 'POST', body: JSON.stringify(payload) }),
-  status: () => apiRequest<{ success: true; data: { enabled: boolean; consentAt: string | null } }>('/api/auth/face/status').then((result) => result.data),
-  enroll: (payload: { password: string; descriptor: number[] }) => apiRequest<{ success: true; data: { enabled: boolean } }>('/api/auth/face/enroll', { method: 'POST', body: JSON.stringify(payload) }),
-  remove: (password: string) => apiRequest<{ success: true; data: { enabled: boolean } }>('/api/auth/face/enroll', { method: 'DELETE', body: JSON.stringify({ password }) }),
-};
-
 export const diaryService = {
   list: (query = '') => apiRequest<{ success: true; data: { entries: ApiDiaryEntry[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } } }>(`/api/diary/entries${query}`, { cache: 'no-store' }).then((result) => result.data),
   create: (payload: unknown) => apiRequest<{ success: true; data: { entry: ApiDiaryEntry } }>('/api/diary/entries', { method: 'POST', body: JSON.stringify(payload) }).then((result) => result.data.entry),

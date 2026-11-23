@@ -1,8 +1,7 @@
 ﻿'use client';
 
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
-import { ApiError, faceAuthService, profileService, type Profile } from '@/services/api';
-import FaceCapture from '@/components/face-capture';
+import { ApiError, profileService, type Profile } from '@/services/api';
 import { useAuth } from '@/components/auth-provider';
 import { Camera, Check, RotateCcw, UserRound } from 'lucide-react';
 
@@ -25,9 +24,6 @@ export default function ProfileSettings() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
-  const [faceEnabled, setFaceEnabled] = useState(false);
-  const [faceOpen, setFaceOpen] = useState(false);
-  const [facePassword, setFacePassword] = useState('');
 
   useEffect(() => {
     profileService.get().then((value) => {
@@ -35,7 +31,6 @@ export default function ProfileSettings() {
       setPreferences(value.notificationPreferences);
     }).catch((reason) => setError(reason instanceof ApiError ? reason.message : 'Unable to load your profile.')).finally(() => setLoading(false));
   }, []);
-  useEffect(() => { void faceAuthService.status().then((value) => setFaceEnabled(value.enabled)).catch(() => undefined); }, []);
   useEffect(() => () => { if (avatarPreview.startsWith('blob:')) URL.revokeObjectURL(avatarPreview); }, [avatarPreview]);
 
   const isDirty = Boolean(profile && (displayName !== profile.fullName || bio !== (profile.bio ?? '') || timezone !== profile.timezone || JSON.stringify(preferences) !== JSON.stringify(profile.notificationPreferences) || Boolean(avatarFile)));
@@ -126,10 +121,8 @@ export default function ProfileSettings() {
     </form>
     <section className="panel profile-card" id="notifications"><h2>Notification preferences</h2><p>Security notifications are always delivered. Diary reminders are off until you opt in.</p><div className="profile-preferences">{preferenceLabels.map(([key, label, description]) => <label key={key} className="profile-preference"><span><strong>{label}</strong><small>{description}</small></span><input type="checkbox" checked={preferences[key]} onChange={(event) => setPreferences((current) => ({ ...current, [key]: event.target.checked }))} /></label>)}</div><button className="button button-secondary" type="button" disabled={saving} onClick={() => void savePreferences()}>Save notification preferences</button></section>
     <section className="profile-account-grid" aria-label="Account security settings">
-    <section className="panel profile-card"><h2>Face login</h2><p>{faceEnabled ? 'Face login is enabled for this account.' : 'Use your device camera for a faster sign-in. Your face template is encrypted.'}</p>{!faceEnabled && <label className="form-field"><span>Confirm with your password</span><input type="password" autoComplete="current-password" value={facePassword} onChange={(event) => setFacePassword(event.target.value)} /></label>}<div className="profile-actions">{faceEnabled ? <button className="button button-secondary" type="button" onClick={() => { const password = window.prompt('Enter your current password to disable face login.'); if (password) void faceAuthService.remove(password).then(() => setFaceEnabled(false)).catch((reason) => setError(reason instanceof ApiError ? reason.message : 'Unable to disable face login.')); }}>Disable face login</button> : <button className="button button-secondary" type="button" disabled={!facePassword} onClick={() => setFaceOpen(true)}>Set up face login</button>}</div></section>
     <form className="panel profile-card" onSubmit={changePassword}><h2>Change password</h2><label className="form-field"><span>Current password</span><input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label className="form-field"><span>New password</span><input type="password" autoComplete="new-password" minLength={8} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /><small className="field-help">At least 8 characters, with uppercase, lowercase, and a number.</small></label><button className="button button-secondary" type="submit" disabled={saving}>Change password</button></form>
     </section>
     <form className="panel profile-card profile-danger-zone" onSubmit={deleteAccount}><p className="eyebrow">Danger zone</p><h2>Delete account</h2><p>Deleting your account permanently removes your profile and associated diary data.</p><label className="form-field"><span>Type DELETE MY ACCOUNT to confirm</span><input required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label><label className="form-field"><span>Confirm with your current password</span><input required type="password" autoComplete="current-password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} /></label><button className="button button-danger" type="submit" disabled={saving || confirmation !== 'DELETE MY ACCOUNT'}>Delete my account</button></form>
-    {faceOpen && <FaceCapture purpose="enroll" password={facePassword} onClose={() => setFaceOpen(false)} onComplete={() => { setFaceOpen(false); setFaceEnabled(true); setFacePassword(''); setMessage('Face login enabled.'); }} />}
   </div>;
 }
