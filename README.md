@@ -211,12 +211,132 @@ No Vercel, Render, container, or hosting deployment configuration is present in 
 | Database schema missing | Review pending migrations, then apply reviewed migrations with `prisma migrate deploy`; startup only logs missing tables. |
 | Drive integration unavailable | Configure `NEXT_PUBLIC_GOOGLE_CLIENT_ID` and its OAuth origin in the Google provider console. |
 
-## Contributing
+## Team members
 
-1. Make focused changes in the relevant workspace.
-2. Review privacy, authorization, and migration impacts for data-related changes.
-3. Run relevant checks: `npm run typecheck`, `npm run lint`, and `npm run test`.
-4. Never commit local environment files, credentials, or real personal diary data.
+The project team consists of the following members. Individual task assignments and formal roles have not been documented here.
+
+| No. | Full Name |
+| --- | --- |
+| 1 | Liezel Anne Guim |
+| 2 | Rechelle Casinto |
+| 3 | Von Eiron Abion |
+| 4 | Lorenz Felonia |
+| 5 | Ivy Porcado |
+
+## Repository structure
+
+The paths below reflect the current repository. The policy-language directory contains the project's grammar and policy-language materials; Prolog materials are currently documentation placeholders, and no `.pl` source files are present yet.
+
+```text
+MemoSphere/
+├── .github/workflows/       # GitHub Actions scheduled job
+├── backend/
+│   ├── prisma/               # Prisma schema, migrations, and seed
+│   └── src/
+│       ├── ...               # Express API source (TypeScript)
+│       ├── policy-language/  # Policy-language / grammar materials
+│       └── prolog/           # Prolog rules and knowledge-base area
+├── docs/                     # Architecture, setup, API, security, and design docs
+├── frontend/                 # Next.js and React application (TypeScript)
+├── reports/                  # Project reports and generated report outputs
+├── tests/                    # Test guidance and testing resources
+├── package.json              # npm workspaces and root scripts
+└── README.md                 # Project and collaboration guide
+```
+
+The `reports/` directory is reserved for project reports; it is currently empty. Do not place secrets, local environment files, build output, or personal diary data in the repository.
+
+## Branching strategy
+
+| Branch | Purpose |
+| --- | --- |
+| `main` | Stable and approved project version. |
+| `develop` | Integration branch for completed features. |
+| `feature/<feature-name>` | Development of a new feature. |
+| `fix/<issue-name>` | Bug fixes. |
+| `docs/<description>` | Documentation updates. |
+
+For each assigned task, start from the latest `develop`, create a separate task branch, implement and test the change, then commit and push that branch. Open a pull request (PR) targeting `develop`. Team members review the diff and checks; merge only after approval and successful relevant checks. Promote reviewed, tested work from `develop` to `main` when the team approves a stable release. Never commit directly to shared branches for routine task work.
+
+## Commit message convention
+
+Use this format:
+
+```text
+<type>: <short description>
+```
+
+| Type | Description | Example |
+| --- | --- | --- |
+| `feat` | New functionality | `feat: add Prolog knowledge base` |
+| `fix` | Bug fixes | `fix: correct grammar validation` |
+| `docs` | Documentation changes | `docs: update project README` |
+| `test` | Adding or modifying tests | `test: add grammar test cases` |
+| `refactor` | Code restructuring without changing functionality | `refactor: organize source code` |
+
+Keep the description short and specific. Consistent messages make the project history easier to scan, help reviewers understand each change, and support reliable version tracking.
+
+## Git collaboration workflow
+
+The configured Git remotes currently point to:
+
+- `origin`: <https://github.com/LiezGoo/mmk-diary>
+- `memo`: <https://github.com/LiezGoo/MemoSphere>
+
+Confirm with the team which remote is the shared canonical repository before cloning or opening a PR. Repository access is managed by the hosting service; this README does not assert that all team members have access or have successfully pushed.
+
+Beginner workflow (replace `<repository-url>` with the confirmed shared URL and `<feature-name>` with a short task name):
+
+```bash
+# Clone the shared repository
+git clone <repository-url>
+
+# Navigate to the project directory
+cd MemoSphere
+
+# Switch to develop and get the latest shared changes
+git checkout develop
+git pull origin develop
+
+# Create a separate branch for your task
+git checkout -b feature/<feature-name>
+
+# After editing, stage and commit your changes
+git add .
+git commit -m "feat: describe your changes"
+
+# Push the branch (use the remote confirmed by the team)
+git push -u origin feature/<feature-name>
+```
+
+If the team designates `memo` as the shared remote, use `memo` instead of `origin` in pull and push commands. To synchronize an in-progress branch with new work on `develop`, first commit or safely stash your own changes, then run:
+
+```bash
+git fetch origin
+git checkout develop
+git pull origin develop
+git checkout feature/<feature-name>
+git merge develop
+```
+
+Resolve conflicts by discussing overlapping changes with the relevant contributor, editing the affected files to keep the intended combined behavior, and checking `git status` and the diff. Do not discard another person's changes just to make a conflict disappear. After resolving, stage the files and complete the merge commit if Git requests one; rerun the relevant checks and push the updated branch.
+
+Open a PR on the confirmed hosting repository with `develop` as the base and your task branch as the compare branch. Describe the change, link the assigned task when available, and summarize checks performed. Review the full diff and CI results; request or provide review, address comments, and merge only when approved and tested. The project does not currently document a hosting-side PR policy or required reviewer count, so confirm those details with the team.
+
+## Contribution guidelines
+
+All five team members are expected to:
+
+1. Work on assigned tasks in separate branches and follow the branching strategy above.
+2. Use the agreed commit message format and keep changes focused.
+3. Test changes before submitting a PR. Relevant local checks include `npm run typecheck`, `npm run lint`, and `npm run test`; explain any checks that could not be run.
+4. Review changes before merging into shared branches, including the diff and relevant CI results.
+5. Keep documentation and this repository map current when functionality, setup, or structure changes.
+6. Never commit `.env` files, credentials, passwords, API keys, or real personal diary data.
+
+## Git setup notes
+
+Git is required for the collaboration workflow. The application prerequisites are Node.js, npm, and MySQL as described above. The repository does not pin Node.js/npm versions; the team should confirm a supported baseline. Branches `develop` and `main` are described as the team's intended workflow; verify they exist on the canonical remote before relying on them.
 
 ## Team TODO
 
