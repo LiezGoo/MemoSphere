@@ -37,6 +37,7 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
   const pathname = usePathname();
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchButtonRef = useRef<HTMLButtonElement>(null);
   const notificationButtonRef = useRef<HTMLButtonElement>(null);
   const profileButtonRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<HTMLDivElement>(null);
@@ -105,13 +106,14 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
       const key = event.key.toLowerCase();
       if ((key === 'k' && (event.ctrlKey || event.metaKey)) || (key === '/' && !typing)) {
         event.preventDefault();
-        setMobileSearchOpen(window.matchMedia('(max-width: 767px)').matches);
-        inputRef.current?.focus();
+        setMobileSearchOpen(window.matchMedia('(max-width: 1023px)').matches);
+        window.setTimeout(() => inputRef.current?.focus(), 0);
       }
       if (event.key === 'Escape') {
         setQuery('');
         setMobileSearchOpen(false);
         inputRef.current?.blur();
+        window.requestAnimationFrame(() => mobileSearchButtonRef.current?.focus());
       }
     };
     window.addEventListener('keydown', focusSearch);
@@ -126,8 +128,25 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
     router.push(`/saved-information?q=${encodeURIComponent(value)}`);
   };
 
-  const toggleNotifications = () => { setProfileOpen(false); setNotificationsOpen((open) => !open); setMenuError(''); };
-  const toggleProfile = () => { setNotificationsOpen(false); setProfileOpen((open) => !open); setMenuError(''); };
+  const closeMobileSearch = () => {
+    setMobileSearchOpen(false);
+    window.requestAnimationFrame(() => mobileSearchButtonRef.current?.focus());
+  };
+  const openMobileSearch = () => {
+    setNotificationsOpen(false);
+    setProfileOpen(false);
+    setMobileSearchOpen(true);
+    window.setTimeout(() => inputRef.current?.focus(), 0);
+  };
+  const toggleHeaderMenu = () => {
+    setMobileSearchOpen(false);
+    inputRef.current?.blur();
+    setNotificationsOpen(false);
+    setProfileOpen(false);
+    onMenuToggle();
+  };
+  const toggleNotifications = () => { setMobileSearchOpen(false); inputRef.current?.blur(); setProfileOpen(false); setNotificationsOpen((open) => !open); setMenuError(''); };
+  const toggleProfile = () => { setMobileSearchOpen(false); inputRef.current?.blur(); setNotificationsOpen(false); setProfileOpen((open) => !open); setMenuError(''); };
   const closeWithFocus = (kind: 'notifications' | 'profile') => {
     setNotificationsOpen(false); setProfileOpen(false);
     (kind === 'notifications' ? notificationButtonRef : profileButtonRef).current?.focus();
@@ -177,7 +196,7 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
           aria-label="Toggle navigation"
           aria-expanded={expanded}
           aria-controls="app-sidebar"
-          onClick={onMenuToggle}
+          onClick={toggleHeaderMenu}
         >
           <Image
             src="/images/logoo.png"
@@ -189,15 +208,16 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
         </button>
         <strong className="app-header-title">MemoSphere</strong>
       </div>
-      <form className={`app-header-search ${mobileSearchOpen ? 'is-mobile-open' : ''}`} role="search" onSubmit={submit}>
+      <form id="memory-search-form" className={`app-header-search ${mobileSearchOpen ? 'is-mobile-open' : ''}`} role="search" onSubmit={submit}>
         <label className="sr-only" htmlFor="memory-search">Search your memories</label>
         <button className="app-header-search-submit" type="submit" aria-label="Search your memories"><Search size={19} /></button>
         <input ref={inputRef} id="memory-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your memories..." autoComplete="off" />
         {query && <button className="app-header-search-clear" type="button" aria-label="Clear search" onClick={() => { setQuery(''); inputRef.current?.focus(); }}><X size={17} /></button>}
+        <button className="app-header-search-mobile-close" type="button" aria-label="Close memory search" onClick={closeMobileSearch}><X size={18} /></button>
         <span className="app-header-search-hint" aria-hidden="true">Ctrl K</span>
       </form>
       <div className="app-header-actions" ref={actionsRef}>
-        <button className="app-header-search-mobile-button app-header-button" type="button" aria-label="Open memory search" onClick={() => { setMobileSearchOpen(true); setTimeout(() => inputRef.current?.focus(), 0); }}><Search size={24} strokeWidth={2} /></button>
+        <button ref={mobileSearchButtonRef} className="app-header-search-mobile-button app-header-button" type="button" aria-label="Open memory search" aria-expanded={mobileSearchOpen} aria-controls="memory-search-form" onClick={openMobileSearch}><Search size={24} strokeWidth={2} /></button>
         <div className="header-menu-anchor">
         <button ref={notificationButtonRef} className="app-header-button header-action-trigger" type="button" aria-label={`Notifications${unreadCount ? `, ${unreadCount} unread` : ''}`} aria-expanded={notificationsOpen} aria-haspopup="true" onClick={toggleNotifications}>
           <Bell size={24} strokeWidth={2} />{unreadCount > 0 && <span className="header-unread-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>}

@@ -1272,9 +1272,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   --nav-padding-x: var(--nav-padding-inline);
   --z-content: 0;
   --z-sidebar: 40;
+  --z-assistant: 80;
+  --z-assistant-mobile: 45;
   --z-header: 50;
+  --z-backdrop: 55;
   --z-drawer: 60;
   --z-tooltip: 70;
+  --z-popover: 100;
   --z-modal: 200;
 }
 
@@ -1483,6 +1487,7 @@ body { overflow: hidden; }
 .app-header-search-clear { width: 28px; height: 32px; }
 .app-header-search-submit:hover, .app-header-search-clear:hover { color: var(--color-text); }
 .app-header-search-hint { padding: 3px 6px; color: var(--color-muted); border: 1px solid var(--border-glass); border-radius: .375rem; font-size: .6875rem; white-space: nowrap; }
+.app-header-search-mobile-close { display: none; }
 .app-header-search-mobile-button { display: none; }
 .app-layout-body { min-width: 0; min-height: 0; display: grid; grid-template-columns: var(--sidebar-width) minmax(0, 1fr); transition: grid-template-columns 230ms ease; }
 .app-sidebar { width: auto; height: 100%; min-width: 0; position: sticky; top: 0; z-index: var(--z-sidebar); display: flex; flex-direction: column; color: var(--color-text); background: var(--nav-container-bg); border: 1px solid var(--nav-container-border); border-radius: var(--nav-container-radius); box-shadow: var(--nav-container-shadow); backdrop-filter: blur(18px) saturate(140%); overflow: visible; transition: transform 230ms ease; }
@@ -1562,14 +1567,19 @@ body { overflow: hidden; }
   .app-header-search-hint { display: none; }
   .app-header-search-mobile-button { display: grid; }
   .app-layout-body { display: block; position: relative; }
-  .app-sidebar { width: min(var(--sidebar-w), 86vw); height: calc(100dvh - var(--header-h)); position: fixed; top: var(--header-h); left: 0; transform: translateX(-100%); }
+  .app-sidebar { width: min(85vw, 320px); height: calc(100dvh - var(--header-h)); position: fixed; top: var(--header-h); left: 0; padding-bottom: env(safe-area-inset-bottom); transform: translateX(-100%); overscroll-behavior: contain; }
   .app-sidebar.is-open { transform: translateX(0); }
-  .app-sidebar.is-collapsed { width: min(var(--sidebar-w), 86vw); }
-  .app-layout-content, .app-layout.sidebar-collapsed .app-layout-content { width: 100%; height: 100%; }
+  .app-sidebar.is-collapsed { width: min(85vw, 320px); }
+  .app-layout-content, .app-layout.sidebar-collapsed .app-layout-content { width: 100%; height: 100%; min-width: 0; }
+  .app-layout.sidebar-open .app-layout-content { overflow: hidden; }
   .app-layout-content > .page-content { padding: 32px 20px 50px; }
-  .app-sidebar-backdrop { display: block; position: fixed; inset: var(--header-h) 0 0; z-index: var(--z-drawer); background: var(--nav-drawer-backdrop); border: 0; }
+  .app-sidebar-backdrop { display: block; position: fixed; inset: var(--header-h) 0 0; z-index: var(--z-backdrop); background: var(--nav-drawer-backdrop); border: 0; touch-action: none; }
   .app-header { z-index: var(--z-header); }
   .app-sidebar { z-index: var(--z-drawer); }
+  .assistant-widget { z-index: var(--z-assistant-mobile); }
+  .app-header-search.is-mobile-open { top: calc(100% + 8px); right: 12px; left: 12px; width: auto; max-width: calc(100vw - 24px); height: 48px; z-index: var(--z-popover); transform: none; }
+  .app-header-search-mobile-close { width: 44px; height: 44px; display: grid; flex: 0 0 44px; place-items: center; color: var(--color-muted); background: transparent; border: 0; border-radius: 10px; }
+  .app-header-search-mobile-close:focus-visible { outline: 2px solid var(--color-focus-ring); outline-offset: 1px; }
 }
 
 @media (max-width: 700px) {
@@ -1582,7 +1592,7 @@ body { overflow: hidden; }
 }
 
 /* Authenticated floating diary assistant */
-.assistant-widget { position: fixed; right: 24px; bottom: 24px; z-index: 80; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; pointer-events: none; }
+.assistant-widget { position: fixed; right: 24px; bottom: 24px; z-index: var(--z-assistant); display: flex; flex-direction: column; align-items: flex-end; gap: 12px; pointer-events: none; }
 .assistant-widget button, .assistant-panel { pointer-events: auto; }
 .assistant-launcher { min-height: 54px; display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 0 18px; color: var(--color-text); background: linear-gradient(120deg, var(--color-primary), var(--color-secondary)); border: 1px solid var(--border-glass); border-radius: var(--radius-pill); box-shadow: var(--shadow-glow); font-weight: 700; transition: transform var(--ease-ui), filter var(--ease-ui), box-shadow var(--ease-ui); }
 .assistant-launcher:hover { filter: brightness(1.08); transform: translateY(-2px); box-shadow: 0 0 30px rgba(91,108,255,.52); }
@@ -2094,6 +2104,255 @@ body { overflow-x: hidden; overflow-y: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .auth-page, .auth-edge-orb, .auth-aurora .edge-sphere, .auth-hero-art .mood-orb, .auth-hero-art .satellite, .auth-submit, .password-toggle, .auth-spinner { animation: none; transition: none; }
+}
+
+/* Responsive touch targets and narrow viewport safeguards. */
+@media (pointer: coarse) {
+  .app-header-button,
+  .theme-select-trigger,
+  .theme-select-option,
+  .beneficiary-portal-nav button,
+  .files-category-tabs button,
+  .files-mobile-tabs button,
+  .files-item-actions button,
+  .mini-player-heading button,
+  .mini-player-controls button,
+  .memory-preview-navigation > button:not(.memory-preview-close),
+  .ai-chat-modes button,
+  .ai-chat-composer button,
+  .dialog-actions > button,
+  .dialog-actions > a,
+  .voice-controls button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .files-item-actions { flex-wrap: wrap; }
+}
+
+@media (max-width: 480px) {
+  .app-layout-content > .page-content { padding: 24px 14px max(40px, env(safe-area-inset-bottom)); }
+  .app-modal-overlay { padding-inline: 0; }
+  .app-modal-surface { max-width: 100%; }
+  .ai-chat-page:not(.is-compact) { min-height: min(76dvh, 760px); }
+  .ai-chat-page:not(.is-compact) .ai-chat-main { min-height: min(420px, 58dvh); }
+  .ai-chat-composer button { width: 44px; min-width: 44px; min-height: 44px; }
+  .assistant-panel { width: calc(100vw - 20px); }
+}
+
+@media (max-width: 360px) {
+  .app-layout-content > .page-content { padding-inline: 12px; }
+  .assistant-widget { right: 8px; }
+  .assistant-panel { width: calc(100vw - 16px); }
+}
+
+/* Tight phone layouts: reserve room for the brand and every header action. */
+@media (max-width: 480px) {
+  .app-header {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .app-header-leading {
+    min-width: 0;
+    flex: 0 1 auto;
+    gap: 4px;
+  }
+
+  .app-header-title {
+    min-width: 0;
+    font-size: clamp(16px, 5vw, 19px);
+    white-space: nowrap;
+  }
+
+  .app-header-actions {
+    flex: 0 0 auto;
+    gap: 2px;
+  }
+
+  .app-header-button {
+    width: 44px;
+    height: 44px;
+  }
+
+  .app-header-button svg { width: 22px; height: 22px; }
+
+  .app-layout,
+  .app-layout-body,
+  .app-layout-content,
+  .app-layout-content > .page-content,
+  .app-layout-content > .page-content > .page-content-inner {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .dashboard-experience .welcome-panel {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    min-height: clamp(420px, 76dvh, 475px);
+    box-sizing: border-box;
+    padding: 22px 16px;
+  }
+
+  .dashboard-experience .welcome-copy {
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    padding: 6px 4px clamp(132px, 42vw, 160px);
+    overflow-wrap: anywhere;
+    background: linear-gradient(90deg, rgba(11,13,49,.68), rgba(11,13,49,.14));
+  }
+
+  .dashboard-experience .welcome-panel h1 {
+    max-width: 100%;
+    font-size: clamp(32px, 9vw, 44px);
+    overflow-wrap: anywhere;
+  }
+
+  .dashboard-experience .welcome-panel > .welcome-copy > p:not(.eyebrow) {
+    max-width: 36ch;
+    font-size: clamp(13px, 3.8vw, 15px);
+    overflow-wrap: anywhere;
+  }
+
+  .dashboard-experience .welcome-actions {
+    max-width: 100%;
+    align-items: flex-start;
+    gap: 12px;
+    margin-top: 18px;
+  }
+
+  .dashboard-experience .welcome-actions .button {
+    max-width: 100%;
+    min-height: 44px;
+    padding-inline: clamp(14px, 5vw, 21px);
+    white-space: normal;
+    text-align: center;
+  }
+
+  .dashboard-experience .text-action {
+    min-height: 44px;
+    max-width: 100%;
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .welcome-art {
+    width: min(86%, 310px);
+    max-width: 100%;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    transform: none;
+    pointer-events: none;
+  }
+
+  .assistant-widget {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+
+  .assistant-launcher {
+    min-width: 48px;
+    min-height: 48px;
+    max-width: calc(100vw - 24px);
+    padding-inline: 14px;
+  }
+
+  .assistant-panel {
+    width: min(410px, calc(100vw - env(safe-area-inset-left) - env(safe-area-inset-right) - 24px));
+    max-width: 100%;
+    height: min(610px, calc(100dvh - var(--header-h) - 88px));
+  }
+}
+
+@media (max-width: 360px) {
+  .app-header { padding-inline: 6px; }
+  .app-header-title { font-size: 16px; }
+  .app-header-actions { gap: 0; }
+  .app-header-button svg { width: 21px; height: 21px; }
+
+  .dashboard-experience .welcome-panel { padding-inline: 13px; }
+  .dashboard-experience .welcome-copy { padding-inline: 2px; }
+  .dashboard-experience .welcome-actions .button { padding-inline: 13px; }
+
+  .assistant-widget { right: max(8px, env(safe-area-inset-right)); }
+  .assistant-launcher { width: 48px; min-width: 48px; height: 48px; padding: 0; }
+  .assistant-launcher span {
+    width: 1px;
+    height: 1px;
+    position: absolute;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}
+
+/* Mobile header popovers, drawer layering, and page overflow corrections. */
+@media (max-width: 767px) {
+  .app-layout.sidebar-open .app-layout-content { overscroll-behavior: none; }
+
+  .app-sidebar {
+    width: min(85vw, 320px);
+    max-width: calc(100vw - env(safe-area-inset-left));
+    height: calc(100dvh - var(--header-h));
+    padding-left: max(14px, env(safe-area-inset-left));
+    padding-bottom: max(14px, env(safe-area-inset-bottom));
+  }
+
+  .app-sidebar-scroll { min-height: 0; overscroll-behavior: contain; }
+
+  .app-sidebar-backdrop {
+    top: var(--header-h);
+    bottom: 0;
+    z-index: var(--z-backdrop);
+    overscroll-behavior: contain;
+  }
+
+  .app-sidebar.is-open { z-index: var(--z-drawer); }
+
+  .header-dropdown {
+    position: fixed;
+    top: calc(var(--header-h) + 8px);
+    z-index: var(--z-popover);
+    max-height: min(70dvh, 600px);
+  }
+
+  .notification-dropdown {
+    right: max(12px, env(safe-area-inset-right));
+    left: auto;
+    width: min(380px, calc(100vw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))));
+    display: flex;
+    flex-direction: column;
+  }
+
+  .notification-dropdown .header-dropdown-heading { flex: 0 0 auto; gap: 8px; padding: 12px; }
+  .notification-dropdown .header-dropdown-heading button { min-height: 44px; padding: 8px; white-space: normal; }
+  .notification-dropdown .notification-list { min-height: 0; max-height: none; flex: 1 1 auto; overflow-y: auto; overscroll-behavior: contain; }
+  .notification-dropdown .notification-item { grid-template-columns: 32px minmax(0, 1fr) 8px; gap: 8px; padding: 12px; }
+  .notification-item-copy strong,
+  .notification-item-copy > span { overflow-wrap: anywhere; }
+
+  .profile-dropdown {
+    right: max(12px, env(safe-area-inset-right));
+    left: auto;
+    width: min(290px, calc(100vw - max(12px, env(safe-area-inset-left)) - max(12px, env(safe-area-inset-right))));
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .profile-dropdown > a,
+  .profile-dropdown > button { min-height: 44px; }
+
+  .profile-menu-identity small { white-space: normal; overflow-wrap: anywhere; }
+
+  /* The dashboard's decorative glow was extending 60px past its scroll container. */
+  .dashboard-experience::before { inset-inline: 0; }
+  .dashboard-experience .dashboard-atmosphere { inset-inline: 0; }
+
+  .assistant-widget { z-index: var(--z-assistant-mobile); }
 }
 
 /*!********************************************************************************************************************************************************************************************************************************************************************!*\

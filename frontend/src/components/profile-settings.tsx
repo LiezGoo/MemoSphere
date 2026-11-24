@@ -4,6 +4,7 @@ import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ApiError, profileService, type Profile } from '@/services/api';
 import { useAuth } from '@/components/auth-provider';
 import { Camera, Check, RotateCcw, UserRound } from 'lucide-react';
+import ConfirmDialog from '@/components/confirm-dialog';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000';
 
@@ -24,6 +25,7 @@ export default function ProfileSettings() {
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   useEffect(() => {
     profileService.get().then((value) => {
@@ -88,7 +90,10 @@ export default function ProfileSettings() {
   };
   const deleteAccount = async (event: FormEvent) => {
     event.preventDefault();
-    if (confirmation !== 'DELETE MY ACCOUNT' || !window.confirm('Permanently delete your MemoSphere account and its associated data? This cannot be undone.')) return;
+    if (confirmation !== 'DELETE MY ACCOUNT') return;
+    setConfirmDelete(true);
+  };
+  const confirmAccountDeletion = async () => {
     setSaving(true); setError('');
     try { await profileService.deleteAccount({ confirmation: 'DELETE MY ACCOUNT', currentPassword: deletePassword }); window.location.assign('/login'); }
     catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to delete this account.'); setSaving(false); }
@@ -124,5 +129,6 @@ export default function ProfileSettings() {
     <form className="panel profile-card" onSubmit={changePassword}><h2>Change password</h2><label className="form-field"><span>Current password</span><input type="password" autoComplete="current-password" required value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label><label className="form-field"><span>New password</span><input type="password" autoComplete="new-password" minLength={8} required value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /><small className="field-help">At least 8 characters, with uppercase, lowercase, and a number.</small></label><button className="button button-secondary" type="submit" disabled={saving}>Change password</button></form>
     </section>
     <form className="panel profile-card profile-danger-zone" onSubmit={deleteAccount}><p className="eyebrow">Danger zone</p><h2>Delete account</h2><p>Deleting your account permanently removes your profile and associated diary data.</p><label className="form-field"><span>Type DELETE MY ACCOUNT to confirm</span><input required value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></label><label className="form-field"><span>Confirm with your current password</span><input required type="password" autoComplete="current-password" value={deletePassword} onChange={(event) => setDeletePassword(event.target.value)} /></label><button className="button button-danger" type="submit" disabled={saving || confirmation !== 'DELETE MY ACCOUNT'}>Delete my account</button></form>
+    {confirmDelete && <ConfirmDialog title="Permanently delete your account?" description="Your MemoSphere account and its associated data will be deleted. This cannot be undone." confirmLabel="Delete account" busy={saving} error={error} onClose={() => setConfirmDelete(false)} onConfirm={() => void confirmAccountDeletion()} />}
   </div>;
 }

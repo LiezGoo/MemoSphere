@@ -3,6 +3,7 @@
 import { Check, HeartHandshake, LoaderCircle, RotateCcw, Save } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { wishesService } from '@/services/api';
+import ConfirmDialog from '@/components/confirm-dialog';
 
 type WishDocument = { title: string; content: string };
 
@@ -19,6 +20,7 @@ export default function WishesEditor() {
   const [savedPulse, setSavedPulse] = useState(false);
   const [toast, setToast] = useState<'success' | 'error' | null>(null);
   const [isNew, setIsNew] = useState(false);
+  const [pendingHref, setPendingHref] = useState('');
   const dirty = loaded && (title !== savedValues.current?.title || content !== savedValues.current?.content);
 
   const load = useCallback(async () => {
@@ -67,10 +69,9 @@ export default function WishesEditor() {
       if (!anchor) return;
       const next = new URL(anchor.href, window.location.href);
       if (next.origin !== window.location.origin || next.pathname === window.location.pathname) return;
-      if (!window.confirm('You have unsaved changes. Leave this page?')) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPendingHref(next.href);
     };
     window.addEventListener('beforeunload', beforeUnload);
     document.addEventListener('click', confirmRouteChange, true);
@@ -172,6 +173,7 @@ export default function WishesEditor() {
           </footer>
         </div>
       )}
+      {pendingHref && <ConfirmDialog title="Leave with unsaved changes?" description="Your unsaved changes to this letter will be lost if you leave this page." confirmLabel="Leave page" onClose={() => setPendingHref('')} onConfirm={() => { const href = pendingHref; setPendingHref(''); window.location.assign(href); }} />}
     </section>
   );
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import AppHeader from '@/components/app-header';
 import AppSidebar from '@/components/app-sidebar';
@@ -14,7 +14,7 @@ const SIDEBAR_STORAGE_KEY = 'alaala-sidebar-collapsed';
 export default function AppLayout({ children }: AppLayoutProps) {
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
-  const [mobile, setMobile] = useState(false);
+  const [mobile, setMobile] = useState<boolean | null>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   useEffect(() => {
@@ -32,6 +32,11 @@ export default function AppLayout({ children }: AppLayoutProps) {
     return () => window.removeEventListener('resize', handleResize);
   }, []);
 
+  const closeMobileMenu = useCallback(() => {
+    setMobileOpen(false);
+    window.requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.app-header-leading > button')?.focus());
+  }, []);
+
   useEffect(() => {
     if (!mobileOpen) return undefined;
     const sidebar = document.getElementById('app-sidebar');
@@ -39,7 +44,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
     focusable?.[0]?.focus();
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        setMobileOpen(false);
+        closeMobileMenu();
         return;
       }
       if (event.key !== 'Tab' || !focusable?.length) return;
@@ -55,7 +60,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
     };
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [mobileOpen]);
+  }, [mobileOpen, closeMobileMenu]);
 
   const toggleMenu = () => {
     if (mobile) {
@@ -83,8 +88,8 @@ export default function AppLayout({ children }: AppLayoutProps) {
     <div className={`app-layout ${collapsed ? 'sidebar-collapsed' : ''} ${mobileOpen ? 'sidebar-open' : ''}`} onClick={preservePlayerNavigation}>
       <AppHeader sidebarCollapsed={collapsed} mobileOpen={mobileOpen} onMenuToggle={toggleMenu} />
       <div className="app-layout-body">
-        <AppSidebar collapsed={mobile ? false : collapsed} open={mobileOpen || !mobile} onClose={() => setMobileOpen(false)} />
-        {mobileOpen && <button className="app-sidebar-backdrop" type="button" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
+        <AppSidebar collapsed={mobile ? false : collapsed} open={mobile === null ? false : mobileOpen || !mobile} onClose={closeMobileMenu} />
+        {mobileOpen && <button className="app-sidebar-backdrop" type="button" aria-label="Close navigation" onClick={closeMobileMenu} />}
         <main className="app-layout-content">{children}</main>
       </div>
     </div>

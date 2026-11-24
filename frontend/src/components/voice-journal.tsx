@@ -4,6 +4,7 @@ import { Mic, Pause, Play, RotateCcw, Square, Trash2, Waves } from 'lucide-react
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError, transcriptionService, writingModeService } from '@/services/api';
 import Select from '@/components/ui/select';
+import ConfirmDialog from '@/components/confirm-dialog';
 
 const MAX_RECORDING_SECONDS = 600;
 const MIN_RECORDING_MS = 1000;
@@ -43,6 +44,7 @@ export default function VoiceJournal({ transcript, onTranscriptChange, onTranscr
   const [previewNote, setPreviewNote] = useState('');
   const [previewing, setPreviewing] = useState(false);
   const [geminiConsent, setGeminiConsent] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const recorder = useRef<MediaRecorder | null>(null);
   const audioPlayer = useRef<HTMLAudioElement>(null);
   const transcriptInput = useRef<HTMLTextAreaElement>(null);
@@ -180,7 +182,7 @@ export default function VoiceJournal({ transcript, onTranscriptChange, onTranscr
   };
 
   const deleteRecording = () => {
-    if (!window.confirm('Delete this recording and its transcription? This cannot be undone.')) return;
+    setConfirmDelete(false);
     stopRecording();
     setAudio(null);
     setRecordingSeconds(0);
@@ -286,14 +288,14 @@ export default function VoiceJournal({ transcript, onTranscriptChange, onTranscr
             <span className="voice-audio-duration" aria-label="Recorded duration">{formatDuration(recordingSeconds)}</span>
             <button className="voice-control" type="button" onClick={() => { void transcribe(); }} disabled={disabled || transcribing}>{transcribing ? <><Waves size={17} className="voice-processing-icon" /> Transcribing...</> : <><Waves size={17} /> Transcribe audio</>}</button>
             {transcribing && <button className="voice-control" type="button" onClick={cancelTranscription} aria-label="Cancel transcription">Cancel</button>}
-            {!transcriptionDone && <button className="voice-control voice-control-danger" type="button" onClick={deleteRecording} disabled={disabled}><Trash2 size={16} /> Delete recording</button>}
+            {!transcriptionDone && <button className="voice-control voice-control-danger" type="button" onClick={() => setConfirmDelete(true)} disabled={disabled}><Trash2 size={16} /> Delete recording</button>}
           </>}
         </div>
         <p className="voice-retention-note">Audio is sent to Groq to be transcribed, then discarded. Only the text you save becomes a diary entry.</p>
       </div>
 
       {transcriptionDone && <div className="voice-transcript-panel">
-        <div className="voice-transcript-heading"><div><p className="eyebrow">Review before saving</p><h3>Transcription</h3></div><button className="voice-control" type="button" onClick={deleteRecording} disabled={disabled}><RotateCcw size={16} /> Record again</button></div>
+        <div className="voice-transcript-heading"><div><p className="eyebrow">Review before saving</p><h3>Transcription</h3></div><button className="voice-control" type="button" onClick={() => setConfirmDelete(true)} disabled={disabled}><RotateCcw size={16} /> Record again</button></div>
         <label className="form-field"><span>Edit the transcription</span><textarea ref={transcriptInput} rows={7} value={transcript} onChange={(event) => { onTranscriptChange(event.target.value); setPreview(null); setPreviewNote(''); }} disabled={disabled} /></label>
         <div className="voice-writing-tools">
           <label className="form-field"><span>Preview a writing mode</span><Select value={mode} onChange={(event) => { setMode(event.target.value as WritingMode); setPreview(null); setPreviewNote(''); }} disabled={previewing || disabled} options={[{ value: 'VERBATIM', label: 'Verbatim' }, { value: 'LIGHT_FIX', label: 'Light Fix' }, { value: 'REVIEW', label: 'Review' }]} /></label>
@@ -304,6 +306,7 @@ export default function VoiceJournal({ transcript, onTranscriptChange, onTranscr
       </div>}
 
       {error && <p className="field-error" role="alert">{error}</p>}
+      {confirmDelete && <ConfirmDialog title="Delete this recording?" description="The recording and its transcription will be discarded. This cannot be undone." confirmLabel="Delete recording" onClose={() => setConfirmDelete(false)} onConfirm={deleteRecording} />}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type DragEvent, type FormEven
 import { AlertCircle, Check, Cloud, Download, ExternalLink, File, FileImage, FileText, FolderOpen, LoaderCircle, Music2, Play, Plus, RefreshCw, Trash2, Upload, X } from 'lucide-react';
 import { ApiError, filesService, type UserFile, type UserFileCategory, type UserPlaylist } from '@/services/api';
 import Modal from '@/components/modal';
+import ConfirmDialog from '@/components/confirm-dialog';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const GOOGLE_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '').trim();
@@ -91,6 +92,11 @@ export default function FilesPage() {
   const [busyFileId, setBusyFileId] = useState('');
   const [renameFile, setRenameFile] = useState<UserFile | null>(null);
   const [renamePlaylist, setRenamePlaylist] = useState<UserPlaylist | null>(null);
+  const [deleteFile, setDeleteFile] = useState<UserFile | null>(null);
+  const [deletePlaylist, setDeletePlaylist] = useState<UserPlaylist | null>(null);
+  const [deleteFileError, setDeleteFileError] = useState('');
+  const [deletePlaylistError, setDeletePlaylistError] = useState('');
+  const [deletingPlaylist, setDeletingPlaylist] = useState(false);
   const [renameValue, setRenameValue] = useState('');
   const [playlistUrl, setPlaylistUrl] = useState('');
   const [playlistBusy, setPlaylistBusy] = useState(false);
@@ -282,14 +288,14 @@ export default function FilesPage() {
     } catch (error) { setDriveMessage(error instanceof Error ? error.message : 'Google Drive could not open this file.'); }
   };
   const removeFile = async (file: UserFile) => {
-    if (!window.confirm(`Move “${file.name}” to your Google Drive trash?`)) return;
+    setDeleteFileError('');
     const accessToken = tokenRef.current;
-    if (!accessToken) { setDriveMessage('Connect Google Drive to delete files.'); return; }
+    if (!accessToken) { const message = 'Connect Google Drive to delete files.'; setDriveMessage(message); setDeleteFileError(message); return; }
     setBusyFileId(file.id);
     try {
       await googleJson(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(file.driveFileId)}`, accessToken, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) }, 'delete');
-      await filesService.remove(file.id); setFiles((current) => current.filter((item) => item.id !== file.id));
-    } catch (error) { setDriveMessage(error instanceof Error ? error.message : 'The file could not be moved to Drive trash.'); }
+      await filesService.remove(file.id); setFiles((current) => current.filter((item) => item.id !== file.id)); setDeleteFile(null);
+    } catch (error) { const message = error instanceof Error ? error.message : 'The file could not be moved to Drive trash.'; setDriveMessage(message); setDeleteFileError(message); }
     finally { setBusyFileId(''); }
   };
   const saveFileName = async (event: FormEvent) => {
@@ -328,9 +334,10 @@ export default function FilesPage() {
     catch (error) { setPlaylistsError(error instanceof ApiError ? error.message : 'The playlist title could not be saved.'); }
   };
   const removePlaylist = async (playlist: UserPlaylist) => {
-    if (!window.confirm(`Remove “${playlist.title}” from MemoSphere?`)) return;
-    try { await filesService.removePlaylist(playlist.id); setPlaylists((current) => current.filter((item) => item.id !== playlist.id)); window.dispatchEvent(new Event('memosphere:playlists-updated')); }
-    catch { setPlaylistsError('The playlist could not be removed. Try again.'); }
+    setDeletePlaylistError(''); setDeletingPlaylist(true);
+    try { await filesService.removePlaylist(playlist.id); setPlaylists((current) => current.filter((item) => item.id !== playlist.id)); setDeletePlaylist(null); window.dispatchEvent(new Event('memosphere:playlists-updated')); }
+    catch { const message = 'The playlist could not be removed. Try again.'; setPlaylistsError(message); setDeletePlaylistError(message); }
+    finally { setDeletingPlaylist(false); }
   };
   const playPlaylist = (playlist: UserPlaylist) => window.dispatchEvent(new CustomEvent<UserPlaylist>('memosphere:play-playlist', { detail: playlist }));
   const playAll = () => window.dispatchEvent(new CustomEvent<UserPlaylist[]>('memosphere:play-queue', { detail: playlists }));
@@ -382,7 +389,7 @@ export default function FilesPage() {
           {filesError ? <div className="files-state files-state-error" role="alert"><AlertCircle size={20} /><p>{filesError}</p><button type="button" onClick={() => void loadFiles()}>Retry</button></div> : loadingFiles ? <div className="files-skeleton" role="status" aria-label="Loading files"><i /><i /><i /></div> : visibleFiles.length === 0 ? <div className="files-empty-state"><FolderOpen size={27} /><strong>No files here yet</strong><span>{category === 'all' ? 'Connect Drive and upload a file to get started.' : `Files in ${categoryLabels[category].toLowerCase()} will appear here.`}</span></div> : <ul className="files-list">{visibleFiles.map((file) => <li className="files-list-item" key={file.id}>
             <button type="button" className="files-preview-button" aria-label={`Preview ${file.name}`} disabled={!token || busyFileId === file.id || !(file.mime.startsWith('image/') || file.mime === 'application/pdf')} onClick={() => void driveFileAction(file, 'preview')}>{file.mime.startsWith('image/') ? <FileImage size={21} /> : file.mime === 'application/pdf' ? <FileText size={21} /> : <File size={21} />}</button>
             <div className="files-item-details"><strong title={file.name}>{file.name}</strong><span>{formatSize(file.size)} · {categoryLabels[file.category]} · {new Date(file.createdAt).toLocaleDateString()}</span></div>
-            <div className="files-item-actions"><button type="button" aria-label={`Download ${file.name}`} title="Download" disabled={!token || busyFileId === file.id} onClick={() => void driveFileAction(file, 'download')}><Download size={16} /></button><button type="button" aria-label={`Rename ${file.name}`} title="Rename" disabled={!token || busyFileId === file.id} onClick={() => { setRenameFile(file); setRenameValue(file.name); }}><span aria-hidden="true">Aa</span></button><button type="button" aria-label={`Open ${file.name} in Drive`} title="Open in Drive" disabled={!token || busyFileId === file.id} onClick={() => void openInDrive(file)}><ExternalLink size={16} /></button><button type="button" aria-label={`Delete ${file.name}`} title="Move to Drive trash" disabled={!token || busyFileId === file.id} onClick={() => void removeFile(file)}>{busyFileId === file.id ? <LoaderCircle size={16} className="files-spin" /> : <Trash2 size={16} />}</button></div>
+            <div className="files-item-actions"><button type="button" aria-label={`Download ${file.name}`} title="Download" disabled={!token || busyFileId === file.id} onClick={() => void driveFileAction(file, 'download')}><Download size={16} /></button><button type="button" aria-label={`Rename ${file.name}`} title="Rename" disabled={!token || busyFileId === file.id} onClick={() => { setRenameFile(file); setRenameValue(file.name); }}><span aria-hidden="true">Aa</span></button><button type="button" aria-label={`Open ${file.name} in Drive`} title="Open in Drive" disabled={!token || busyFileId === file.id} onClick={() => void openInDrive(file)}><ExternalLink size={16} /></button><button type="button" aria-label={`Delete ${file.name}`} title="Move to Drive trash" disabled={!token || busyFileId === file.id} onClick={() => setDeleteFile(file)}>{busyFileId === file.id ? <LoaderCircle size={16} className="files-spin" /> : <Trash2 size={16} />}</button></div>
           </li>)}</ul>}
         </div>
       </div>
@@ -393,12 +400,14 @@ export default function FilesPage() {
         {playlistsError && <div className="files-error" role="alert">{playlistsError}{playlistLoadReference && <small className="files-error-reference">Reference: {playlistLoadReference}</small>}</div>}
         {!loadingPlaylists && playlists.length > 0 && <button type="button" className="files-secondary-button youtube-play-all" onClick={playAll}>Play all</button>}
         {loadingPlaylists ? <div className="files-skeleton files-playlist-skeleton" role="status" aria-label="Loading YouTube items"><i /><i /></div> : playlists.length === 0 ? <div className="files-playlists-empty"><Music2 size={23} /><span>Add your first YouTube video or playlist.</span></div> : <ul className="files-playlist-list">{playlists.map((playlist) => <li key={playlist.id} id={`saved-music-${playlist.id}`}>
-          <div className="files-playlist-card">{playlist.kind === 'video' || playlist.youtubeVideoId ? <div className="youtube-thumb"><img src={`https://i.ytimg.com/vi/${playlist.youtubeVideoId}/hqdefault.jpg`} alt="" /><button type="button" className="files-play-button" aria-label={`Play ${playlist.title}`} onClick={() => playPlaylist(playlist)}><Play size={16} fill="currentColor" /></button></div> : <button type="button" className="files-play-button" aria-label={`Play ${playlist.title}`} onClick={() => playPlaylist(playlist)}><Music2 size={17} /></button>}<div className="files-playlist-copy"><strong title={playlist.title}>{playlist.title}</strong><span>{playlist.kind === 'video' || playlist.youtubeVideoId ? 'YouTube video' : 'YouTube playlist'}</span></div><button type="button" aria-label={`Rename ${playlist.title}`} onClick={() => { setRenamePlaylist(playlist); setRenameValue(playlist.title); }}>Aa</button><button type="button" aria-label={`Remove ${playlist.title}`} onClick={() => void removePlaylist(playlist)}><Trash2 size={15} /></button></div>
+          <div className="files-playlist-card">{playlist.kind === 'video' || playlist.youtubeVideoId ? <div className="youtube-thumb"><img src={`https://i.ytimg.com/vi/${playlist.youtubeVideoId}/hqdefault.jpg`} alt="" /><button type="button" className="files-play-button" aria-label={`Play ${playlist.title}`} onClick={() => playPlaylist(playlist)}><Play size={16} fill="currentColor" /></button></div> : <button type="button" className="files-play-button" aria-label={`Play ${playlist.title}`} onClick={() => playPlaylist(playlist)}><Music2 size={17} /></button>}<div className="files-playlist-copy"><strong title={playlist.title}>{playlist.title}</strong><span>{playlist.kind === 'video' || playlist.youtubeVideoId ? 'YouTube video' : 'YouTube playlist'}</span></div><button type="button" aria-label={`Rename ${playlist.title}`} onClick={() => { setRenamePlaylist(playlist); setRenameValue(playlist.title); }}>Aa</button><button type="button" aria-label={`Remove ${playlist.title}`} onClick={() => setDeletePlaylist(playlist)}><Trash2 size={15} /></button></div>
         </li>)}</ul>}
       </aside>
     </div>
     {renameFile && <Modal onClose={() => setRenameFile(null)} className="files-modal" labelledBy="rename-file-title"><form onSubmit={(event) => void saveFileName(event)}><button type="button" className="files-modal-close" aria-label="Close rename dialog" onClick={() => setRenameFile(null)}><X size={18} /></button><h2 id="rename-file-title">Rename file</h2><label htmlFor="rename-file-input">File name</label><input id="rename-file-input" autoFocus maxLength={255} value={renameValue} onChange={(event) => setRenameValue(event.target.value)} required /><div><button type="button" className="files-secondary-button" onClick={() => setRenameFile(null)}>Cancel</button><button type="submit" className="files-primary-button" disabled={busyFileId === renameFile.id}>Save name</button></div></form></Modal>}
     {renamePlaylist && <Modal onClose={() => setRenamePlaylist(null)} className="files-modal" labelledBy="rename-playlist-title"><form onSubmit={(event) => void savePlaylistTitle(event)}><button type="button" className="files-modal-close" aria-label="Close rename dialog" onClick={() => setRenamePlaylist(null)}><X size={18} /></button><h2 id="rename-playlist-title">Rename playlist</h2><label htmlFor="rename-playlist-input">Playlist title</label><input id="rename-playlist-input" autoFocus maxLength={200} value={renameValue} onChange={(event) => setRenameValue(event.target.value)} required /><div><button type="button" className="files-secondary-button" onClick={() => setRenamePlaylist(null)}>Cancel</button><button type="submit" className="files-primary-button">Save title</button></div></form></Modal>}
+    {deleteFile && <ConfirmDialog title="Move file to Google Drive trash?" description={`“${deleteFile.name}” will be moved to your Google Drive trash.`} confirmLabel="Move to trash" busy={busyFileId === deleteFile.id} error={deleteFileError} onClose={() => setDeleteFile(null)} onConfirm={() => void removeFile(deleteFile)} />}
+    {deletePlaylist && <ConfirmDialog title="Remove this playlist?" description={`“${deletePlaylist.title}” will be removed from MemoSphere.`} confirmLabel="Remove playlist" busy={deletingPlaylist} error={deletePlaylistError} onClose={() => setDeletePlaylist(null)} onConfirm={() => void removePlaylist(deletePlaylist)} />}
     {preview && <Modal onClose={() => setPreview(null)} size="fluid" className="files-preview-modal" ariaLabel={`Preview ${preview.name}`} contentRef={previewRef}><header><strong>{preview.name}</strong><button type="button" aria-label="Close preview" onClick={() => setPreview(null)}><X size={20} /></button></header>{preview.type === 'application/pdf' ? <iframe title={`PDF preview: ${preview.name}`} src={preview.url} /> : <img src={preview.url} alt={preview.name} />}</Modal>}
   </section>;
 }

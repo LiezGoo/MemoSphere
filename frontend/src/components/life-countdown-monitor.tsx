@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ApiError, lifeCountdownService, type LifeCountdown } from '@/services/api';
+import ConfirmDialog from '@/components/confirm-dialog';
 
 function remainingParts(ms: number) {
   let seconds = Math.max(0, Math.floor(ms / 1000));
@@ -26,6 +27,7 @@ export default function LifeCountdownMonitor() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [confirming, setConfirming] = useState(false);
   const completionChecked = useRef(new Set<string>());
 
   const load = () => lifeCountdownService.get().then((result) => {
@@ -57,11 +59,15 @@ export default function LifeCountdownMonitor() {
     const days = Number(durationDays);
     if (!Number.isInteger(days) || days < 1 || days > 36500 || !startDate) { setError('Choose a duration from 1 to 36,500 days and a valid start date.'); return; }
     const expiration = new Date(new Date(`${startDate}T00:00:00.000Z`).getTime() + days * 86400000);
-    if (!window.confirm(`Activate this symbolic, user-configured countdown?\n\nStart: ${prettyDate(`${startDate}T00:00:00.000Z`)}\nExpected end: ${prettyDate(expiration.toISOString())}\n\nThis is a diary feature, not a medical device, health assessment, or prediction.`)) return;
+    setConfirming(true);
+  };
+  const activate = async () => {
+    const days = Number(durationDays);
+    const expiration = new Date(new Date(`${startDate}T00:00:00.000Z`).getTime() + days * 86400000);
     setSaving(true); setError('');
     try { const result = await lifeCountdownService.configure({ durationDays: days, startDate }, countdown !== null); setCountdown(result.countdown); setServerOffset(Date.parse(result.serverNow) - Date.now()); setNow(Date.parse(result.serverNow)); }
     catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to save your countdown.'); }
-    finally { setSaving(false); }
+    finally { setSaving(false); setConfirming(false); }
   };
 
   if (loading) return <div className="panel countdown-loading">Loading your countdown monitor…</div>;
@@ -75,5 +81,8 @@ export default function LifeCountdownMonitor() {
     </div>
     <div className="countdown-config"><div><h3>{countdown ? 'Configure a new countdown' : 'Set up your countdown'}</h3><p>Default duration is 365 days. Each new configuration is saved in your countdown history.</p></div><div className="countdown-fields"><label className="form-field"><span>Duration (days)</span><input type="number" min="1" max="36500" value={durationDays} onChange={(event) => setDurationDays(event.target.value)} /></label><label className="form-field"><span>Start date</span><input type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} /></label><button className="button button-primary" type="button" disabled={saving} onClick={() => { void save(); }}>{saving ? 'Saving…' : countdown ? 'Confirm and reset' : 'Confirm and activate'}</button></div></div>
     {error && <p className="field-error" role="alert">{error}</p>}
+    {confirming && <ConfirmDialog title={countdown ? 'Reset your countdown?' : 'Activate your countdown?'} description={`Start: ${prettyDate(`${startDate}T00:00:00.000Z`)}. Expected end: ${prettyDate(expirationFor(durationDays, startDate))}. This is a diary feature, not a medical device, health assessment, or prediction.`} confirmLabel={countdown ? 'Confirm and reset' : 'Confirm and activate'} tone="primary" busy={saving} error={error} onClose={() => setConfirming(false)} onConfirm={() => void activate()} />}
   </section>;
 }
+
+function expirationFor(daysValue: string, startDateValue: string) { const days = Number(daysValue); return new Date(new Date(`${startDateValue}T00:00:00.000Z`).getTime() + (Number.isFinite(days) ? days : 0) * 86400000).toISOString(); }
