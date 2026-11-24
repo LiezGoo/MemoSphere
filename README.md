@@ -213,15 +213,14 @@ No Vercel, Render, container, or hosting deployment configuration is present in 
 
 ## Team members
 
-The project team consists of the following members. Individual task assignments and formal roles have not been documented here.
-
-| No. | Full Name |
-| --- | --- |
-| 1 | Liezel Anne Guim |
-| 2 | Rechelle Casinto |
-| 3 | Von Eiron Abion |
-| 4 | Lorenz Felonia |
-| 5 | Ivy Porcado |
+The project team consists of the following members.
+| No. | Full Name | Role |
+| --- | --- | --- |
+| 1 | Liezel Anne Guim | Full Stack Developer |
+| 2 | Rechelle Casinto | Documentation |
+| 3 | Ivy Porcado| QA Tester |
+| 4 | Von Eiron Abion | UI/UX |
+| 5 | Lorenz Felonia | Documentation |
 
 ## Repository structure
 
@@ -280,7 +279,6 @@ Keep the description short and specific. Consistent messages make the project hi
 
 The configured Git remotes currently point to:
 
-- `origin`: <https://github.com/LiezGoo/mmk-diary>
 - `memo`: <https://github.com/LiezGoo/MemoSphere>
 
 Confirm with the team which remote is the shared canonical repository before cloning or opening a PR. Repository access is managed by the hosting service; this README does not assert that all team members have access or have successfully pushed.
@@ -345,7 +343,3 @@ Git is required for the collaboration workflow. The application prerequisites ar
 - Add a generated API specification if clients need a stable contract.
 - Confirm provider-console setup details and operational limits against current provider accounts.
 - Add maintained product screenshots to `docs/screenshots/` when approved; see [`docs/screenshots/README.md`](docs/screenshots/README.md).
-
-## License
-
-TODO: confirm license. No `LICENSE` file is present.
