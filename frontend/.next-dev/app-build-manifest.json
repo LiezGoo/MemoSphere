@@ -31,16 +31,6 @@
       "static/chunks/main-app.js",
       "static/chunks/app/(dashboard)/my-diary/page.js"
     ],
-    "/(dashboard)/memory-timeline/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/memory-timeline/page.js"
-    ],
-    "/(dashboard)/writing-modes/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/writing-modes/page.js"
-    ],
     "/(dashboard)/files/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
@@ -60,6 +50,16 @@
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/(dashboard)/letter-of-wishes/page.js"
+    ],
+    "/(dashboard)/profile/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/(dashboard)/profile/page.js"
+    ],
+    "/(dashboard)/writing-modes/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/(dashboard)/writing-modes/page.js"
     ]
   }
 }

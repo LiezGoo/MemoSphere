@@ -8,7 +8,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode } from 'react';
 import {
-  activityService, beneficiaryService, dashboardService,
+  activityService, dashboardService,
   diaryService, legacyPolicyService, settingsService, uploadDiaryPhoto, writingModeService, ApiError,
 } from '@/services/api';
 import type { ApiDiaryEntry, DashboardData } from '@/types';
@@ -21,6 +21,7 @@ import ProfileSettings from '@/components/profile-settings';
 import Select from '@/components/ui/select';
 import WishesEditor from '@/components/wishes-editor';
 import FilesPage from '@/components/files-page';
+import BeneficiariesPage from '@/components/beneficiaries-page';
 import Modal from '@/components/modal';
 import ConfirmDialog from '@/components/confirm-dialog';
 
@@ -362,49 +363,6 @@ function DiaryView({ searchQuery = '', showSearch = false }: { searchQuery?: str
     </div>}
     {hasMore && <div className="diary-load-more"><Button variant="secondary" disabled={loadingMore} onClick={() => void load(page + 1, true)}>{loadingMore ? 'Loading entries…' : 'Load more entries'}</Button><span>Showing {entries.length} of {total}</span></div>}    {target && <Modal onClose={() => setTarget(null)} ariaLabel="Delete diary entry"><div className="dialog"><div className="dialog-icon"><Trash2 size={20} /></div><h2>Delete this entry?</h2><p>This removes the entry from your diary. You can archive it instead to keep it recoverable.</p><div className="dialog-actions"><Button variant="secondary" onClick={() => setTarget(null)}>Cancel</Button><Button variant="danger" onClick={remove}>Delete entry</Button></div></div></Modal>}{selectedError && <StateMessage title="Entry unavailable" message={selectedError} />}{selected && (editing ? <DiaryEntryDialog entry={selected} onClose={() => setEditing(false)} onSaved={(updated) => { setSelected(updated); setEditing(false); setEntries((current) => current.map((item) => item.id === updated.id ? updated : item)); }} /> : <DiaryReadingDialog entry={selected} onClose={() => setSelected(null)} onEdit={() => setEditing(true)} />)}</section>;
 }
-function BeneficiaryView() {
-  const [records, setRecords] = useState<Array<{ id: string; fullName: string; email: string; relationship: string; status: string }>>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
-
-  const load = async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const result = await beneficiaryService.list();
-      setRecords(result.beneficiaries);
-    } catch (reason) {
-      setError(reason instanceof ApiError ? reason.message : 'Unable to load beneficiaries.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => { void load(); }, []);
-  const [toast, setToast] = useState('');
-  const [resendingId, setResendingId] = useState('');
-  const resend = async (person: { id: string }) => {
-    setResendingId(person.id); setToast('');
-    try { await legacyPolicyService.resendInvitation(person.id); setToast('Invitation email sent.'); }
-    catch (reason) { setToast(reason instanceof ApiError ? reason.message : 'Unable to resend invitation.'); }
-    finally { setResendingId(''); }
-  };
-
-  return <><SectionHeading eyebrow="People you trust" title="Beneficiaries" description="" action={<Button onClick={() => setShowForm(true)}><Plus size={17} /> Add beneficiary</Button>} />{error ? <StateMessage title="Beneficiaries unavailable" message={error} retry={() => { void load(); }} /> : loading ? <div className="panel loading-state" role="status">Loading beneficiaries...</div> : <div className="beneficiary-grid">{records.length ? records.map((person) => <div className="panel beneficiary-card" key={person.id}><div className="person-avatar">{person.fullName.split(' ').map((part) => part[0]).join('')}</div><h2>{person.fullName}</h2><p>{person.relationship} · {person.email}</p><Badge tone={(person.status === 'ACCEPTED' || person.status === 'VERIFIED') ? 'green' : person.status === 'DECLINED' ? 'slate' : 'amber'}>{person.status.charAt(0) + person.status.slice(1).toLowerCase()}</Badge>{!(person.status === 'ACCEPTED' || person.status === 'VERIFIED') && <Button variant="secondary" disabled={resendingId === person.id} onClick={() => void resend(person)}>{resendingId === person.id ? 'Sending…' : 'Resend invitation'}</Button>}</div>) : <div className="panel"><Empty title="No beneficiaries" message="Add a beneficiary." /></div>}</div>}{toast && <p className="field-help" role="status">{toast}</p>}{showForm && <BeneficiaryForm onClose={() => setShowForm(false)} onSaved={() => { setShowForm(false); setToast('Invitation email sent.'); void load(); }} />}</>;
-}
-function BeneficiaryForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => void }) {
-  const [form, setForm] = useState({ fullName: '', email: '', relationship: '' });
-  const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const submit = async () => {
-    setSubmitting(true); setError('');
-    try { await beneficiaryService.create(form); onSaved(); }
-    catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to send invitation.'); }
-    finally { setSubmitting(false); }
-  };
-  return <Modal onClose={onClose} className="dialog form-dialog" ariaLabel="Add someone you trust"><button className="icon-button dialog-close" onClick={onClose} aria-label="Close"><X size={18} /></button><p className="eyebrow">New beneficiary</p><h2>Add someone you trust</h2>{(['fullName', 'email', 'relationship'] as const).map((field) => <label className="form-field" key={field}><span>{field === 'fullName' ? 'Full name' : field === 'email' ? 'Email address' : 'Relationship'}</span><input required type={field === 'email' ? 'email' : 'text'} value={form[field]} onChange={(event) => setForm({ ...form, [field]: event.target.value })} /></label>)}{error && <p className="field-error" role="alert">{error}</p>}<div className="dialog-actions"><Button variant="secondary" onClick={onClose} disabled={submitting}>Cancel</Button><Button onClick={submit} disabled={submitting}>{submitting ? 'Sending…' : 'Send invitation'}</Button></div></Modal>;
-}
 function PolicyView() {
   const [policies, setPolicies] = useState<LegacyPolicy[]>([]); const [beneficiaries, setBeneficiaries] = useState<LegacyBeneficiary[]>([]);
   const [resourceCatalog, setResourceCatalog] = useState<LegacyResourceCatalogItem[]>([]); const [selectedResources, setSelectedResources] = useState<string[]>([]);
@@ -634,4 +592,4 @@ function CreateEntryDialog({ onClose, onSaved }: { onClose: () => void; onSaved:
     <div className="dialog-actions"><Button type="button" variant="secondary" onClick={close} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving || (inputMode === 'VOICE' && !transcript.trim())}>{isSaving ? 'Saving...' : 'Save diary entry'}</Button></div>
   </form>{confirmDiscard && <ConfirmDialog title="Discard this diary entry?" description="Your unsaved diary entry and recording will be discarded." confirmLabel="Discard entry" onClose={() => setConfirmDiscard(false)} onConfirm={() => { setConfirmDiscard(false); onClose(); }} />}</Modal>;
 }
-export default function LiveAppShell() { const pathname = usePathname(); const router = useRouter(); const [create, setCreate] = useState(false); const query = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') ?? '' : ''; const page = pathname === '/my-diary' || pathname === '/saved-information' ? <DiaryView searchQuery={pathname === '/saved-information' ? query : ''} showSearch={pathname === '/saved-information'} /> : pathname === '/files' ? <FilesPage /> : pathname === '/beneficiaries' ? <BeneficiaryView /> : pathname === '/legacy-policy' ? <PolicyView /> : pathname === '/letter-of-wishes' ? <WishesEditor /> : pathname === '/activity-logs' ? <ActivityView /> : pathname === '/ai-diary' ? <AssistantView /> : pathname === '/writing-modes' ? <WritingView /> : pathname === '/settings' ? <SettingsView /> : pathname === '/profile' ? <ProfileSettings /> : <DashboardView onWrite={() => setCreate(true)} />; return <><div className="page-content"><div className="page-content-inner">{page}</div></div>{create && <CreateEntryDialog onClose={() => setCreate(false)} onSaved={() => { setCreate(false); router.refresh(); }} />}</>; }
+export default function LiveAppShell() { const pathname = usePathname(); const router = useRouter(); const [create, setCreate] = useState(false); const query = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') ?? '' : ''; const page = pathname === '/my-diary' || pathname === '/saved-information' ? <DiaryView searchQuery={pathname === '/saved-information' ? query : ''} showSearch={pathname === '/saved-information'} /> : pathname === '/files' ? <FilesPage /> : pathname === '/beneficiaries' ? <BeneficiariesPage /> : pathname === '/legacy-policy' ? <PolicyView /> : pathname === '/letter-of-wishes' ? <WishesEditor /> : pathname === '/activity-logs' ? <ActivityView /> : pathname === '/ai-diary' ? <AssistantView /> : pathname === '/writing-modes' ? <WritingView /> : pathname === '/settings' ? <SettingsView /> : pathname === '/profile' ? <ProfileSettings /> : <DashboardView onWrite={() => setCreate(true)} />; return <><div className="page-content"><div className="page-content-inner">{page}</div></div>{create && <CreateEntryDialog onClose={() => setCreate(false)} onSaved={() => { setCreate(false); router.refresh(); }} />}</>; }

@@ -7,7 +7,7 @@ const db = vi.hoisted(() => ({
   ownerFindUnique: vi.fn(), policyFindMany: vi.fn(), policyFindFirst: vi.fn(), policyCreate: vi.fn(), policyUpdate: vi.fn(), policyUpdateMany: vi.fn(), policyDelete: vi.fn(),
   beneficiaryFindMany: vi.fn(), beneficiaryFindFirst: vi.fn(), beneficiaryCreate: vi.fn(), beneficiaryUpdate: vi.fn(), entryCount: vi.fn(), entryFindMany: vi.fn(), entryFindFirst: vi.fn(),
   userFindUnique: vi.fn(), userFindFirst: vi.fn(), emailIdentityQuery: vi.fn(), auditCreate: vi.fn(), tokenFindUnique: vi.fn(), tokenCreate: vi.fn(), tokenUpdateMany: vi.fn(), notificationCreate: vi.fn(),
-  emailOutboxCreate: vi.fn(), emailOutboxUpdate: vi.fn(),
+  emailOutboxCreate: vi.fn(), emailOutboxUpdate: vi.fn(), emailOutboxFindMany: vi.fn(),
 }));
 vi.mock('../../config/prisma.js', () => ({ prisma: {
   owner: { findUnique: db.ownerFindUnique },
@@ -17,7 +17,7 @@ vi.mock('../../config/prisma.js', () => ({ prisma: {
   user: { findUnique: db.userFindUnique, findFirst: db.userFindFirst },
   $queryRaw: db.emailIdentityQuery,
   legacyAuditLog: { create: db.auditCreate }, legacyReleaseToken: { findUnique: db.tokenFindUnique, create: db.tokenCreate, updateMany: db.tokenUpdateMany },
-  emailOutbox: { create: db.emailOutboxCreate, update: db.emailOutboxUpdate },
+  emailOutbox: { create: db.emailOutboxCreate, update: db.emailOutboxUpdate, findMany: db.emailOutboxFindMany },
   notification: { create: db.notificationCreate },
   $transaction: vi.fn(async (input: unknown) => typeof input === 'function' ? (input as (tx: object) => Promise<unknown>)({ legacyPolicy: { updateMany: db.policyUpdateMany }, legacyAuditLog: { create: db.auditCreate }, legacyReleaseToken: { updateMany: db.tokenUpdateMany } }) : Promise.all(input as Promise<unknown>[])),
 } }));
@@ -41,6 +41,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   db.emailOutboxCreate.mockResolvedValue({ id: 'outbox-a' });
   db.emailOutboxUpdate.mockResolvedValue({ id: 'outbox-a' });
+  db.emailOutboxFindMany.mockResolvedValue([]);
   db.ownerFindUnique.mockImplementation(({ where }: { where: { userId: string } }) => Promise.resolve({ id: `owner-${where.userId.slice(-1)}`, userId: where.userId, displayName: where.userId }));
   db.policyFindMany.mockResolvedValue([]); db.policyFindFirst.mockResolvedValue(null); db.beneficiaryFindMany.mockResolvedValue([]); db.beneficiaryFindFirst.mockResolvedValue(null);
   db.policyUpdateMany.mockResolvedValue({ count: 0 }); db.userFindUnique.mockResolvedValue({ notificationPreferences: {} }); db.userFindFirst.mockResolvedValue(null);
@@ -70,6 +71,27 @@ describe('legacy policy security boundary', () => {
     db.beneficiaryFindFirst.mockResolvedValue(null);
     await request(app()).patch('/api/legacy/beneficiaries/beneficiary-b').set('Cookie', 'alaala_session=session-a').send({ fullName: 'Changed Name' }).expect(404);
     expect(db.beneficiaryFindFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'beneficiary-b', ownerId: 'owner-a' } }));
+  });
+
+  it('includes policy and invitation timing metadata in the owner-scoped beneficiary list', async () => {
+    db.beneficiaryFindMany.mockResolvedValue([{ id: 'beneficiary-a', email: 'b@example.test', status: 'INVITED' }]);
+    await request(app()).get('/api/legacy/beneficiaries').set('Cookie', 'alaala_session=session-a').expect(200);
+    expect(db.beneficiaryFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: 'owner-a', status: { not: 'REMOVED' } }, select: expect.objectContaining({ invitationExpiresAt: true, legacyPolicies: expect.any(Object) }) }));
+    expect(db.emailOutboxFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { template: 'invitation', toEmail: { in: ['b@example.test'] } } }));
+  });
+
+  it('does not allow an invitation email to be reassigned to another address', async () => {
+    db.beneficiaryFindFirst.mockResolvedValue({ id: 'beneficiary-a', email: 'old@example.test' });
+    await request(app()).patch('/api/legacy/beneficiaries/beneficiary-a').set('Cookie', 'alaala_session=session-a').send({ email: 'new@example.test' }).expect(409);
+    expect(db.beneficiaryUpdate).not.toHaveBeenCalled();
+  });
+
+  it('revokes outstanding access on removal while preserving released policy history', async () => {
+    db.beneficiaryFindFirst.mockResolvedValue({ id: 'beneficiary-a', ownerId: 'owner-a' });
+    await request(app()).delete('/api/legacy/beneficiaries/beneficiary-a').set('Cookie', 'alaala_session=session-a').expect(204);
+    expect(db.policyUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: 'owner-a', beneficiaryId: 'beneficiary-a', status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } } }));
+    expect(db.beneficiaryUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'REVOKED', invitationTokenHash: null } }));
+    expect(db.auditCreate).toHaveBeenCalled();
   });
 
   it('rejects unknown policy fields and invalid release limits', async () => {

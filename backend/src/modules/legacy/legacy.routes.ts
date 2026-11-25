@@ -123,7 +123,28 @@ export function createLegacyRouter(authService: AuthService) {
   });
   router.use(authenticateUser(authService), verifySameOrigin);
 
-  router.get('/beneficiaries', async (req, res, next) => { try { const owner = await getOwnerForUser(req.authenticatedUserId!); const beneficiaries = await prisma.beneficiary.findMany({ where: { ownerId: owner.id, status: { notIn: ['REMOVED', 'REVOKED'] } }, orderBy: { createdAt: 'desc' }, select: { id: true, fullName: true, email: true, relationship: true, status: true, verifiedAt: true, createdAt: true } }); res.json({ success: true, data: { beneficiaries } }); } catch (e) { next(e); } });
+  router.get('/beneficiaries', async (req, res, next) => {
+    try {
+      const owner = await getOwnerForUser(req.authenticatedUserId!);
+      const beneficiaries = await prisma.beneficiary.findMany({
+        where: { ownerId: owner.id, status: { not: 'REMOVED' } },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          id: true, fullName: true, email: true, relationship: true, status: true, verifiedAt: true,
+          createdAt: true, invitationExpiresAt: true,
+          legacyPolicies: { select: { id: true, name: true, status: true, releaseAt: true, releaseReadyAt: true, releasedAt: true, createdAt: true }, orderBy: { createdAt: 'desc' } },
+        },
+      });
+      const emails = [...new Set(beneficiaries.map((beneficiary) => beneficiary.email))];
+      const invitationEvents = emails.length ? await prisma.emailOutbox.findMany({ where: { template: 'invitation', toEmail: { in: emails } }, orderBy: { createdAt: 'desc' }, select: { toEmail: true, payload: true, sentAt: true } }) : [];
+      const latestSentAt = new Map<string, Date>();
+      for (const beneficiary of beneficiaries) {
+        const event = invitationEvents.find((item) => item.toEmail === beneficiary.email && typeof item.payload === 'object' && item.payload !== null && 'beneficiaryId' in item.payload && item.payload.beneficiaryId === beneficiary.id && item.sentAt);
+        if (event?.sentAt) latestSentAt.set(beneficiary.id, event.sentAt);
+      }
+      res.json({ success: true, data: { beneficiaries: beneficiaries.map((beneficiary) => ({ ...beneficiary, invitationSentAt: latestSentAt.get(beneficiary.id) ?? null })) } });
+    } catch (e) { next(e); }
+  });
   router.post('/beneficiaries', rateInvite, async (req, res, next) => {
     try {
       const body = parse(beneficiaryCreateSchema, req.body);
@@ -203,8 +224,32 @@ export function createLegacyRouter(authService: AuthService) {
       res.status(202).json({ success: true, data: { delivery: 'Invitation email sent.' } });
     } catch (e) { next(e); }
   });
-  router.patch('/beneficiaries/:id', async (req, res, next) => { try { const body = parse(beneficiaryPatchSchema, req.body); const owner = await getOwnerForUser(req.authenticatedUserId!); const existing = await prisma.beneficiary.findFirst({ where: { id: req.params.id, ownerId: owner.id } }); if (!existing) throw new ResourceNotFound('Beneficiary not found.'); const beneficiary = await prisma.beneficiary.update({ where: { id: existing.id }, data: { ...body, ...(body.status === 'REVOKED' ? { legacyPolicies: { updateMany: { where: { status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } }, data: { status: 'REVOKED', activeScopeKey: null, releaseReadyAt: null, releaseRequestedAt: null } } } } : {}) }, select: { id: true, fullName: true, email: true, relationship: true, status: true, verifiedAt: true } }); await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_UPDATED', req, { beneficiaryId: beneficiary.id }); res.json({ success: true, data: { beneficiary } }); } catch (e) { next(e); } });
-  router.delete('/beneficiaries/:id', async (req, res, next) => { try { noBody(req.body); const owner = await getOwnerForUser(req.authenticatedUserId!); const beneficiary = await prisma.beneficiary.findFirst({ where: { id: req.params.id, ownerId: owner.id } }); if (!beneficiary) throw new ResourceNotFound('Beneficiary not found.'); await prisma.$transaction([prisma.legacyPolicy.updateMany({ where: { ownerId: owner.id, beneficiaryId: beneficiary.id }, data: { status: 'REVOKED', activeScopeKey: null, releaseReadyAt: null } }), prisma.beneficiary.update({ where: { id: beneficiary.id }, data: { status: 'REVOKED' } })]); await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_REVOKED', req, { beneficiaryId: beneficiary.id }); res.status(204).send(); } catch (e) { next(e); } });
+  router.patch('/beneficiaries/:id', async (req, res, next) => {
+    try {
+      const body = parse(beneficiaryPatchSchema, req.body);
+      const owner = await getOwnerForUser(req.authenticatedUserId!);
+      const existing = await prisma.beneficiary.findFirst({ where: { id: req.params.id, ownerId: owner.id } });
+      if (!existing) throw new ResourceNotFound('Beneficiary not found.');
+      if (body.email !== undefined && body.email !== existing.email) throw new ConflictError('A beneficiary email cannot be changed because it identifies the invitation and any associated access policies. Remove and invite the correct address instead.');
+      const beneficiary = await prisma.beneficiary.update({ where: { id: existing.id }, data: { ...body, ...(body.status === 'REVOKED' ? { invitationTokenHash: null, legacyPolicies: { updateMany: { where: { status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } }, data: { status: 'REVOKED', activeScopeKey: null, releaseReadyAt: null, releaseRequestedAt: null } } } } : {}) }, select: { id: true, fullName: true, email: true, relationship: true, status: true, verifiedAt: true, createdAt: true, invitationExpiresAt: true } });
+      await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_UPDATED', req, { beneficiaryId: beneficiary.id });
+      res.json({ success: true, data: { beneficiary: { ...beneficiary, invitationSentAt: null, legacyPolicies: [] } } });
+    } catch (e) { next(e); }
+  });
+  router.delete('/beneficiaries/:id', async (req, res, next) => {
+    try {
+      noBody(req.body);
+      const owner = await getOwnerForUser(req.authenticatedUserId!);
+      const beneficiary = await prisma.beneficiary.findFirst({ where: { id: req.params.id, ownerId: owner.id } });
+      if (!beneficiary) throw new ResourceNotFound('Beneficiary not found.');
+      await prisma.$transaction([
+        prisma.legacyPolicy.updateMany({ where: { ownerId: owner.id, beneficiaryId: beneficiary.id, status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } }, data: { status: 'REVOKED', activeScopeKey: null, releaseReadyAt: null, releaseRequestedAt: null } }),
+        prisma.beneficiary.update({ where: { id: beneficiary.id }, data: { status: 'REVOKED', invitationTokenHash: null } }),
+      ]);
+      await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_REVOKED', req, { beneficiaryId: beneficiary.id });
+      res.status(204).send();
+    } catch (e) { next(e); }
+  });
 
   router.get('/resource-catalog', async (req, res, next) => {
     try {

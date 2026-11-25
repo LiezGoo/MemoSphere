@@ -41,7 +41,8 @@ export type Profile = { id: string; fullName: string; email: string; bio: string
 export type UserFileCategory = 'photo' | 'document' | 'credential';
 export type UserFile = { id: string; driveFileId: string; name: string; mime: string; size: string; category: UserFileCategory; createdAt: string };
 export type UserPlaylist = { id: string; kind?: 'playlist' | 'video'; youtubePlaylistId: string | null; youtubeVideoId?: string | null; startSeconds?: number | null; title: string; position: number; createdAt: string };
-export type LegacyBeneficiary = { id: string; fullName: string; email: string; relationship: string | null; status: string; verifiedAt?: string | null; createdAt?: string };
+export type LegacyBeneficiaryPolicy = { id: string; name: string; status: string; releaseAt: string | null; releaseReadyAt: string | null; releasedAt: string | null; createdAt: string };
+export type LegacyBeneficiary = { id: string; fullName: string; email: string; relationship: string | null; status: string; verifiedAt?: string | null; createdAt: string; invitationExpiresAt: string | null; invitationSentAt: string | null; legacyPolicies: LegacyBeneficiaryPolicy[] };
 export type LegacyPolicyResource = { resourceType: 'FILE' | 'PLAYLIST' | 'WISHES'; resourceId: string };
 export type LegacyResourceCatalogItem = LegacyPolicyResource & { title: string; detail: string };
 export type LegacyPolicy = { id: string; name: string; description: string | null; status: string; beneficiaryId: string; beneficiary: LegacyBeneficiary; scopeType: string; scopeCategories: string[] | null; scopeDateFrom: string | null; scopeDateTo: string | null; excludedEntryIds: string[]; entryLinks: { entryId: string }[]; resources: LegacyPolicyResource[]; releaseMethod: string; releaseAt: string | null; coolingOffDays: number; expiresAt: string | null; releaseReadyAt: string | null };
@@ -166,6 +167,8 @@ export const legacyPolicyService = {
   confirmVerifier: (token: string) => apiRequest<{ success: true; data: { releaseReadyAt: string } }>('/api/legacy/verifier/confirm', { method: 'POST', body: JSON.stringify({ token }) }).then((r) => r.data),
   listBeneficiaries: () => apiRequest<{ success: true; data: { beneficiaries: LegacyBeneficiary[] } }>('/api/legacy/beneficiaries').then((r) => r.data.beneficiaries),
   createBeneficiary: (payload: unknown) => beneficiaryService.create(payload).then((result) => ({ beneficiary: result.beneficiary as LegacyBeneficiary, delivery: result.delivery })),
+  updateBeneficiary: (id: string, payload: { fullName: string; relationship: string | null }) => apiRequest<{ success: true; data: { beneficiary: LegacyBeneficiary } }>(`/api/legacy/beneficiaries/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }).then((r) => r.data.beneficiary),
+  removeBeneficiary: (id: string) => apiRequest<void>(`/api/legacy/beneficiaries/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   resendInvitation: (id: string) => apiRequest<{ success: true; data: { delivery: string } }>(`/api/legacy/beneficiaries/${id}/invite`, { method: 'POST', body: '{}' }).then((r) => r.data),
   list: () => apiRequest<{ success: true; data: { policies: LegacyPolicy[] } }>('/api/legacy/policies').then((r) => r.data.policies),
   create: (payload: unknown) => apiRequest<{ success: true; data: { policy: LegacyPolicy } }>('/api/legacy/policies', { method: 'POST', body: JSON.stringify(payload) }).then((r) => r.data.policy),
