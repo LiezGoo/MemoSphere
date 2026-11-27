@@ -1,7 +1,7 @@
 import { environment } from '../../config/environment.js';
 
 export type LegacyMailResult = { sent: boolean };
-export type LegacyMailTemplate = 'invitation' | 'owner_warning' | 'release' | 'owner_confirmation';
+export type LegacyMailTemplate = 'invitation' | 'owner_warning' | 'release' | 'owner_confirmation' | 'password_reset';
 export type LegacyMailInput = {
   template: LegacyMailTemplate;
   email: string;
@@ -68,17 +68,23 @@ function render(input: LegacyMailInput) {
     ? `<tr><td style="padding:24px 32px 8px"><a href="${escapeHtml(input.actionUrl)}" style="display:inline-block;padding:13px 20px;background:#5b6cff;color:#ffffff;text-decoration:none;border-radius:10px;font-weight:700">${escapeHtml(input.actionLabel ?? 'Open MemoSphere')}</a></td></tr>`
     : '';
   const decline = input.template === 'invitation' && input.declineUrl ? `<p style="margin:12px 32px"><a href="${escapeHtml(input.declineUrl)}" style="color:#6b7280">Decline this invitation</a></p>` : '';
-  const html = `<!doctype html><html><body style="margin:0;background:#f4f6ff;font-family:Arial,sans-serif;color:#101638"><div style="max-width:600px;margin:24px auto;background:#ffffff;border-radius:14px;overflow:hidden"><div style="height:6px;background:#5b6cff"></div><table role="presentation" width="100%" cellspacing="0"><tr><td style="padding:28px 32px 8px"><h1 style="margin:0;font-size:24px">${escapeHtml(input.heading)}</h1></td></tr><tr><td style="padding:12px 32px;color:#4b5563;font-size:16px;line-height:1.6">${safeBody}</td></tr>${action}<tr><td>${decline}</td></tr><tr><td style="padding:24px 32px;color:#6b7280;font-size:13px">You received this email because an owner in MemoSphere named you as a beneficiary or chose to notify you. <a href="${escapeHtml(appUrl('/report-email'))}" style="color:#5b6cff">I don't know this person / report this</a></td></tr></table></div></body></html>`;
-  const text = `${input.heading}\n\n${input.body}${input.actionUrl ? `\n\n${input.actionLabel ?? 'Open MemoSphere'}: ${input.actionUrl}` : ''}\n\nWhy: an owner in MemoSphere named you as a beneficiary or chose to notify you.\nReport: ${appUrl('/report-email')}`;
+  const reset = input.template === 'password_reset';
+  const link = input.actionUrl ? `<p style="padding:0 32px;word-break:break-all"><a href="${escapeHtml(input.actionUrl)}">${escapeHtml(input.actionUrl)}</a></p>` : '';
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f6ff;font-family:Arial,sans-serif;color:#101638"><div style="max-width:600px;margin:24px auto;background:#ffffff;border-radius:14px;overflow:hidden"><div style="height:6px;background:#5b6cff"></div><table role="presentation" width="100%" cellspacing="0"><tr><td style="padding:28px 32px 8px"><h1 style="margin:0;font-size:24px">${escapeHtml(input.heading)}</h1></td></tr><tr><td style="padding:12px 32px;color:#4b5563;font-size:16px;line-height:1.6">${safeBody}</td></tr>${action}${reset ? `<tr><td>${link}</td></tr>` : ''}<tr><td>${decline}</td></tr>${reset ? '' : `<tr><td style="padding:24px 32px;color:#6b7280;font-size:13px">You received this email because an owner in MemoSphere named you as a beneficiary or chose to notify you. <a href="${escapeHtml(appUrl('/report-email'))}" style="color:#5b6cff">I don't know this person / report this</a></td></tr>`}</table></div></body></html>`;
+  const text = `${input.heading}\n\n${input.body}${input.actionUrl ? `\n\n${input.actionLabel ?? 'Open MemoSphere'}: ${input.actionUrl}` : ''}${reset && input.actionUrl ? `\n\nCopy this link: ${input.actionUrl}` : reset ? '' : `\n\nWhy: an owner in MemoSphere named you as a beneficiary or chose to notify you.\nReport: ${appUrl('/report-email')}`}`;
   return { html, text };
 }
 
 export const legacyMailer: LegacyMailer = {
   async send(input) {
+    if (environment.MAIL_MODE !== 'log' && environment.MAIL_PROVIDER === 'resend' && environment.MAIL_FROM?.toLowerCase().includes('resend.dev') && input.email.toLowerCase() !== environment.RESEND_TEST_RECIPIENT?.toLowerCase()) {
+      console.info('Skipped Resend test-mode email: recipient is not RESEND_TEST_RECIPIENT.');
+      return { sent: false };
+    }
     if (environment.MAIL_MODE === 'log') {
       console.info(JSON.stringify({ level: 'info', event: 'mail_request_skipped', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', reason: 'MAIL_MODE_LOG' }));
       const rendered = render(input);
-      const safeText = rendered.text.replace(/https?:\/\/[^\s]+/g, '[LINK]');
+      const safeText = environment.NODE_ENV === 'development' && input.template === 'password_reset' ? rendered.text : rendered.text.replace(/https?:\/\/[^\s]+/g, '[LINK]');
       console.log(JSON.stringify({ mail: 'log-mode', template: input.template, subject: input.subject, text: safeText }));
       return { sent: true };
     }

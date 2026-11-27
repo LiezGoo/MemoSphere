@@ -45,6 +45,8 @@ const environmentSchema = z.object({
   MAIL_FROM_EMAIL: z.preprocess((value) => typeof value === 'string' && value.trim() === '' ? undefined : value, z.string().trim().email().optional()),
   MAIL_FROM_NAME: z.string().trim().default('MemoSphere'),
   APP_BASE_URL: z.string().url().optional(),
+  RESET_TOKEN_ENCRYPTION_KEY: z.string().min(32).optional(),
+  RESEND_TEST_RECIPIENT: z.string().trim().email().optional(),
   MAIL_MODE: z.enum(['send', 'log']).default('log'),
   CRON_SECRET: z.string().trim().min(16).optional(),
   PORT: z.coerce.number().int().positive().optional(),

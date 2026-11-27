@@ -86,6 +86,9 @@ export const authService = {
     signal: AbortSignal.timeout(30_000),
   }),
   register: (payload: unknown) => apiRequest('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
+  forgotPassword: (email: string) => apiRequest<{ success: true; data: { message: string } }>('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  validateResetToken: (token: string) => apiRequest<{ success: true; data: { valid: boolean } }>('/api/auth/reset-password/validate', { method: 'POST', body: JSON.stringify({ token }) }),
+  resetPassword: (token: string, password: string) => apiRequest('/api/auth/reset-password', { method: 'POST', body: JSON.stringify({ token, password }) }),
   logout: () => apiRequest('/api/auth/logout', { method: 'POST' }),
   me: () => apiRequest<AuthMeResponse>('/api/auth/me'),
 };

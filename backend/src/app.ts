@@ -33,6 +33,7 @@ export function createApp(authService = createAuthService(createAuthRepository(p
 
   application.disable('x-powered-by');
   application.use(assignRequestId);
+  application.use((request, response, next) => { if (request.path.endsWith('/forgot-password') || request.path.includes('/reset-password')) response.setHeader('Referrer-Policy', 'no-referrer'); next(); });
   const allowedOrigins = new Set([
     environment.FRONTEND_URL,
     'http://localhost:3000',

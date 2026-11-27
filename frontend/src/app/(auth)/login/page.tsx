@@ -17,7 +17,8 @@ type LoginValues = z.infer<typeof loginSchema>;
 export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [registered, setRegistered] = useState(false);
-  useEffect(() => setRegistered(new URLSearchParams(window.location.search).get('registered') === '1'), []);
+  const [passwordReset, setPasswordReset] = useState(false);
+  useEffect(() => { const query = new URLSearchParams(window.location.search); setRegistered(query.get('registered') === '1'); setPasswordReset(query.get('passwordReset') === '1'); }, []);
   const { register, handleSubmit, setError, formState: { errors, isSubmitting } } = useForm<LoginValues>({ resolver: zodResolver(loginSchema), defaultValues: { remember: true } });
   const onSubmit = async (values: LoginValues) => { try { await authService.login(values); window.location.assign('/dashboard'); } catch (error) { setError('root', { message: error instanceof ApiError ? error.message : 'Unable to sign in right now.' }); } };
 
@@ -34,6 +35,7 @@ export default function LoginPage() {
     >
       <form className="auth-form" onSubmit={handleSubmit(onSubmit)} noValidate>
         {registered && <Notice tone="success">Account created. You can now sign in.</Notice>}
+        {passwordReset && <Notice tone="success">Your password was updated. Sign in with your new password.</Notice>}
 
         <label className="form-field">
           <span>Email address</span>
@@ -70,7 +72,7 @@ export default function LoginPage() {
             <input type="checkbox" {...register('remember')} />
             <span>Remember me</span>
           </label>
-          <button type="button" className="text-button">Forgot password?</button>
+          <Link href="/forgot-password" className="text-button">Forgot password?</Link>
         </div>
 
         {errors.root && <Notice tone="error" className="auth-server-error">{errors.root.message}</Notice>}

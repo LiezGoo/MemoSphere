@@ -4,6 +4,12 @@ const nextConfig: NextConfig = {
   // Keep the dev server's files separate from `next build` output.
   distDir: process.env.NODE_ENV === 'development' ? '.next-dev' : '.next',
   reactStrictMode: true,
+  async headers() {
+    return [
+      { source: '/forgot-password', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] },
+      { source: '/reset-password', headers: [{ key: 'Referrer-Policy', value: 'no-referrer' }] },
+    ];
+  },
   eslint: {
     ignoreDuringBuilds: true,
   },

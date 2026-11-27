@@ -21,3 +21,6 @@ export const loginSchema = z.object({
   email: z.string().trim().email('Enter a valid email address.').max(255).transform((value) => value.toLowerCase()),
   password: z.string().min(1, 'Password is required.'),
 });
+
+export const forgotPasswordSchema = z.object({ email: z.string().trim().email('Enter a valid email address.').max(255).transform((value) => value.toLowerCase()) }).strict();
+export const resetPasswordSchema = z.object({ token: z.string().min(32).max(256), password: passwordSchema }).strict();
