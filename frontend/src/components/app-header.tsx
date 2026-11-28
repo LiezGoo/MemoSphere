@@ -4,8 +4,8 @@ import { Bell, BookHeart, Clock3, CircleUserRound, LogOut, Search, Settings, Shi
 import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { authService, notificationsService, profileService, type NotificationItem, type Profile } from '@/services/api';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { authService, beneficiaryPortalService, notificationsService, profileService, type NotificationItem, type Profile } from '@/services/api';
 import { useAuth } from '@/components/auth-provider';
 
 function relativeTime(value: string) {
@@ -51,10 +51,17 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [profile, setProfile] = useState<Profile | null>(null);
+  const [hasBeneficiaryAccess, setHasBeneficiaryAccess] = useState(false);
   const [notificationLoading, setNotificationLoading] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [menuError, setMenuError] = useState('');
   const [signingOut, setSigningOut] = useState(false);
+
+  const refreshBeneficiaryAccess = useCallback(() => {
+    void beneficiaryPortalService.overview()
+      .then((overview) => setHasBeneficiaryAccess(overview.beneficiaries.some((beneficiary) => beneficiary.policies.length > 0)))
+      .catch(() => setHasBeneficiaryAccess(false));
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -66,11 +73,13 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
     const refreshProfile = () => { void profileService.get().then(setProfile).catch(() => undefined); };
     refresh();
     refreshProfile();
+    refreshBeneficiaryAccess();
     const interval = window.setInterval(refresh, 45000);
     window.addEventListener('focus', refresh);
+    window.addEventListener('focus', refreshBeneficiaryAccess);
     window.addEventListener('memosphere:profile-updated', refreshProfile);
-    return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); window.removeEventListener('memosphere:profile-updated', refreshProfile); };
-  }, []);
+    return () => { window.clearInterval(interval); window.removeEventListener('focus', refresh); window.removeEventListener('focus', refreshBeneficiaryAccess); window.removeEventListener('memosphere:profile-updated', refreshProfile); };
+  }, [refreshBeneficiaryAccess]);
 
   useEffect(() => {
     const outside = (event: PointerEvent) => {
@@ -146,7 +155,7 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
     onMenuToggle();
   };
   const toggleNotifications = () => { setMobileSearchOpen(false); inputRef.current?.blur(); setProfileOpen(false); setNotificationsOpen((open) => !open); setMenuError(''); };
-  const toggleProfile = () => { setMobileSearchOpen(false); inputRef.current?.blur(); setNotificationsOpen(false); setProfileOpen((open) => !open); setMenuError(''); };
+  const toggleProfile = () => { setMobileSearchOpen(false); inputRef.current?.blur(); setNotificationsOpen(false); if (!profileOpen) refreshBeneficiaryAccess(); setProfileOpen((open) => !open); setMenuError(''); };
   const closeWithFocus = (kind: 'notifications' | 'profile') => {
     setNotificationsOpen(false); setProfileOpen(false);
     (kind === 'notifications' ? notificationButtonRef : profileButtonRef).current?.focus();
@@ -237,6 +246,7 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }
           <Link role="menuitem" data-menu-item href="/profile"><CircleUserRound size={16} /> Profile</Link>
           <Link role="menuitem" data-menu-item href="/profile#notifications"><Bell size={16} /> Notification preferences</Link>
           <Link role="menuitem" data-menu-item href="/settings" aria-current={pathname.startsWith('/settings') ? 'page' : undefined}><Settings size={16} /> Settings</Link>
+          {hasBeneficiaryAccess && <Link role="menuitem" data-menu-item href="/beneficiary-portal"><Sparkles size={16} /> Beneficiary Portal</Link>}
           <div className="profile-menu-divider" role="separator" />
           <button role="menuitem" data-menu-item type="button" disabled={signingOut} onClick={() => { void signOut(); }}><LogOut size={16} /> {signingOut ? 'Signing out...' : 'Sign out'}</button>
           {menuError && <p className="header-dropdown-error" role="alert">{menuError}</p>}

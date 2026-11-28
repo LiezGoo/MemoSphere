@@ -104,7 +104,7 @@ npm run dev:frontend
 npm run dev:backend
 ```
 
-Run each command in a separate terminal. Frontend defaults to Next.js port 3000; backend defaults to port 4000. Backend startup requires `DATABASE_URL` and validates mail configuration. `MAIL_MODE=log` suppresses delivery, while `MAIL_PROVIDER=log` avoids provider credentials during local development; a configured Resend/Brevo provider is validated even when mail mode is `log`.
+Run each command in a separate terminal. Frontend defaults to Next.js port 3000; backend defaults to port 4000. Backend startup requires `DATABASE_URL` and validates mail configuration. `MAIL_MODE=log` suppresses delivery, while `MAIL_PROVIDER=log` avoids provider credentials during local development; configured provider settings are validated even when mail mode is `log`.
 
 ## Environment variables
 
@@ -124,10 +124,11 @@ Run each command in a separate terminal. Frontend defaults to Next.js port 3000;
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Backend | Optional signed photo upload configuration. Keep the API secret server-side. |
 | `FACE_TEMPLATE_KEY` | Backend | Optional base64-encoded 32-byte encryption key required for face login enrollment/verification. |
 | `FACE_MATCH_THRESHOLD` | Backend | Face match threshold; defaults to 0.52, allowed 0.1–1. |
-| `MAIL_PROVIDER` | Backend | `resend` (schema default), `brevo`, or `log`. Resend and Brevo settings are validated on startup even in log mode. |
+| `MAIL_PROVIDER` | Backend | `resend` (schema default), `brevo`, `smtp`, or `log`. Use Resend or Brevo for hosted HTTP delivery, SMTP (such as Gmail app password) for localhost or hosts that allow outbound SMTP, and `log` to suppress delivery. |
 | `MAIL_MODE` | Backend | `log` (default) or `send`. |
 | `RESEND_API_KEY`, `MAIL_FROM` | Backend | Required for configured Resend sending. |
 | `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | Backend | Brevo configuration; sender name defaults to MemoSphere. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Backend | Required for SMTP; use an app password for Gmail. Hosted platforms may block outbound SMTP ports; use an HTTP API provider there. |
 | `CRON_SECRET` | Backend / GitHub Actions | Optional secret used to authorize the internal job endpoint; workflow expects repository secret. |
 | `NEXT_PUBLIC_API_BASE_URL` | Frontend | Optional API base URL; development fallback is `http://localhost:4000`. |
 | `BACKEND_URL` | Frontend server | Optional backend origin used by Next middleware proxy. |

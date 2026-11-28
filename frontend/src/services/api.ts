@@ -4,7 +4,7 @@ import type { AuthUser } from '@/components/auth-provider';
 const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? (process.env.NODE_ENV === 'development' ? 'http://localhost:4000' : '');
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly requestId?: string, public readonly url?: string) {
+  constructor(public readonly status: number, message: string, public readonly requestId?: string, public readonly url?: string, public readonly retryAfterSeconds?: number) {
     super(message);
   }
 }
@@ -47,7 +47,7 @@ export type LegacyPolicyResource = { resourceType: 'FILE' | 'PLAYLIST' | 'WISHES
 export type LegacyResourceCatalogItem = LegacyPolicyResource & { title: string; detail: string };
 export type LegacyPolicy = { id: string; name: string; description: string | null; status: string; beneficiaryId: string; beneficiary: LegacyBeneficiary; scopeType: string; scopeCategories: string[] | null; scopeDateFrom: string | null; scopeDateTo: string | null; excludedEntryIds: string[]; entryLinks: { entryId: string }[]; resources: LegacyPolicyResource[]; releaseMethod: string; releaseAt: string | null; coolingOffDays: number; expiresAt: string | null; releaseReadyAt: string | null };
 export type BeneficiaryPortalEntry = { id: string; title: string; category: string; entryDate: string; content: string; photos: { id: string; altText: string | null; thumbnailUrl: string; fullUrl: string }[]; media: { id: string; mediaType: string; fileName: string; mimeType: string; byteSize: string }[] };
-export type BeneficiaryPortalPolicy = { id: string; name: string; status: 'PENDING' | 'RELEASED'; releaseMethod: string; releaseAt: string | null; releaseReadyAt: string | null; releasedAt: string | null; entryCount: number; categories: string[]; resourceCounts: { FILE: number; PLAYLIST: number; WISHES: number } };
+export type BeneficiaryPortalPolicy = { id: string; name: string; status: 'PENDING' | 'RELEASED'; releaseMethod: string; releaseAt: string | null; releaseReadyAt: string | null; releasedAt: string | null; entryCount: number; photoCount: number; voiceCount: number; documentCount: number; categories: string[]; resourceCounts: { FILE: number; PLAYLIST: number; WISHES: number } };
 export type BeneficiaryPortalOverview = { beneficiaries: { id: string; ownerName: string; relationship: string | null; acceptedAt: string | null; policies: BeneficiaryPortalPolicy[] }[] };
 
 export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
@@ -67,12 +67,14 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
 
   if (!response.ok) {
     const payload = await response.json().catch(() => undefined) as { error?: { message?: string; requestId?: string } } | undefined;
-    if (response.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/register')) {
+    if (response.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/register') && !window.location.pathname.startsWith('/trusted')) {
       window.location.replace('/login');
     }
     const requestId = payload?.error?.requestId;
     const message = payload?.error?.message ?? `Request failed with status ${response.status}`;
-    throw new ApiError(response.status, response.status === 500 && requestId ? `${message} Reference: ${requestId}` : message, requestId, url);
+    const retryAfterHeader = response.headers.get('Retry-After');
+    const retryAfterSeconds = retryAfterHeader && Number.isFinite(Number(retryAfterHeader)) ? Math.max(0, Number(retryAfterHeader)) : undefined;
+    throw new ApiError(response.status, response.status === 500 && requestId ? `${message} Reference: ${requestId}` : message, requestId, url, retryAfterSeconds);
   }
 
   if (response.status === 204) return undefined as T;
@@ -202,6 +204,20 @@ export const beneficiaryPortalService = {
     return apiRequest<{ success: true; data: { policy: { id: string; name: string; ownerName: string; relationship: string | null; releasedAt: string | null }; entries: BeneficiaryPortalEntry[]; resources: { playlists: { id: string; title: string; url: string }[]; letters: { id: string; title: string; content: string }[]; files: { id: string; name: string; mime: string; category: string; size: string }[] } } }>(`/api/beneficiary-portal/portal/policies/${encodeURIComponent(id)}${query ? `?${query}` : ''}`, { cache: 'no-store' }).then((r) => r.data);
   },
   ask: (question: string) => apiRequest<{ success: true; data: { answer: string; citations: { id: string; title: string; entryDate: string }[] } }>('/api/beneficiary-portal/portal/assistant', { method: 'POST', body: JSON.stringify({ question }) }).then((r) => r.data),
+};
+
+export type TrustedPolicy = { id: string; ownerName: string; name: string; status: 'WAITING' | 'RELEASED' };
+export type TrustedEntry = { id: string; title: string; category: string; entryDate: string; emotion: string | null; preview: string };
+export const trustedAccessService = {
+  verifyInvitation: (token: string) => apiRequest('/api/trusted-access/invitations/verify', { method: 'POST', body: JSON.stringify({ token }) }),
+  requestCode: (email: string) => apiRequest<{ success: true; data: { message: string; retryAfterSeconds: number } }>('/api/trusted-access/email-code', { method: 'POST', body: JSON.stringify({ email }) }),
+  verifyCode: (email: string, code: string) => apiRequest('/api/trusted-access/verify-code', { method: 'POST', body: JSON.stringify({ email, code }) }),
+  google: (code: string) => apiRequest('/api/trusted-access/google', { method: 'POST', headers: { 'X-Requested-With': 'XmlHttpRequest' }, body: JSON.stringify({ code }) }),
+  me: () => apiRequest<{ success: true; data: { email: string } }>('/api/trusted-access/me', { cache: 'no-store' }),
+  logout: () => apiRequest('/api/trusted-access/logout', { method: 'POST' }),
+  policies: () => apiRequest<{ success: true; data: { policies: TrustedPolicy[] } }>('/api/trusted-access/policies', { cache: 'no-store' }).then((r) => r.data.policies),
+  entries: (policyId: string) => apiRequest<{ success: true; data: { policy: { id: string; name: string; ownerName: string }; entries: TrustedEntry[] } }>(`/api/trusted-access/policies/${encodeURIComponent(policyId)}/entries`, { cache: 'no-store' }).then((r) => r.data),
+  entry: (policyId: string, entryId: string) => apiRequest<{ success: true; data: { entry: { id: string; title: string; category: string; entryDate: string; emotion: string | null; content: string; photos: { id: string; altText: string | null; thumbnailUrl: string; fullUrl: string }[] }; videos: { id: string; title: string; url: string }[] } }>(`/api/trusted-access/policies/${encodeURIComponent(policyId)}/entries/${encodeURIComponent(entryId)}`, { cache: 'no-store' }).then((r) => r.data),
 };
 
 export const writingModeService = {

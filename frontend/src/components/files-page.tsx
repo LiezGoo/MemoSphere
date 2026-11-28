@@ -21,10 +21,12 @@ const categoryLabels: Record<UserFileCategory, string> = { photo: 'Photos', docu
 
 type GoogleTokenResponse = { access_token?: string; expires_in?: number; error?: string };
 type GoogleTokenClient = { requestAccessToken(options?: { prompt?: string }): void };
+type GoogleCodeClient = { requestCode(): void };
 declare global {
   interface Window {
-    google?: { accounts: { oauth2: { initTokenClient(options: { client_id: string; scope: string; callback(response: GoogleTokenResponse): void; error_callback?(error: { type?: string }): void }): GoogleTokenClient; revoke(token: string, callback?: () => void): void } } };
+    google?: { accounts: { id: { initialize(options: { client_id: string; callback(response: { credential?: string }): void }): void; renderButton(element: HTMLElement, options: { theme?: string; size?: string; text?: string }): void }; oauth2: { initTokenClient(options: { client_id: string; scope: string; callback(response: GoogleTokenResponse): void; error_callback?(error: { type?: string }): void }): GoogleTokenClient; initCodeClient(options: { client_id: string; scope: string; ux_mode: 'popup'; callback(response: { code?: string; error?: string }): void; error_callback?(error: { type?: string }): void }): GoogleCodeClient; revoke(token: string, callback?: () => void): void } } };
     __memosphereGisPromise?: Promise<void>;
+    __trustedGis?: Promise<void>;
   }
 }
 type FolderTree = Record<UserFileCategory, string>;

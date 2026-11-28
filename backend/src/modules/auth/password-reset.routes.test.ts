@@ -40,7 +40,8 @@ beforeEach(() => {
 describe('password reset routes', () => {
   it('returns the same neutral response for known and unknown emails and stores only a token hash', async () => {
     environment.RESET_TOKEN_ENCRYPTION_KEY = 'test-reset-encryption-key-at-least-32-characters';
-    environment.APP_BASE_URL = 'https://memosphere.example';
+    environment.APP_BASE_URL = undefined;
+    environment.FRONTEND_URL = 'http://localhost:3000';
     db.userFindUnique.mockResolvedValueOnce(user).mockResolvedValueOnce(null);
     const server = app();
     const existing = await request(server).post('/forgot-password').set('Host', 'attacker.example').send({ email: user.email }).expect(200);
@@ -57,7 +58,7 @@ describe('password reset routes', () => {
     const decipher = createDecipheriv('aes-256-gcm', createHash('sha256').update(environment.RESET_TOKEN_ENCRYPTION_KEY!).digest(), Buffer.from(iv!, 'hex'));
     decipher.setAuthTag(Buffer.from(tag!, 'hex'));
     const link = Buffer.concat([decipher.update(Buffer.from(data!, 'hex')), decipher.final()]).toString();
-    expect(link).toMatch(/^https:\/\/memosphere\.example\/reset-password#token=/);
+    expect(link).toMatch(/^http:\/\/localhost:3000\/reset-password#token=/);
     expect(link).not.toContain('attacker.example');
   });
 

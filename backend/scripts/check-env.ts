@@ -10,6 +10,9 @@ if (missingVariables.length > 0) {
 } else {
   try {
     validateMailConfiguration(environment);
+    if (environment.MAIL_MODE === 'send' && !environment.RESET_TOKEN_ENCRYPTION_KEY) {
+      throw new Error('MAIL_MODE=send requires RESET_TOKEN_ENCRYPTION_KEY for password-reset links.');
+    }
     console.log('Environment check passed.');
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'Mail provider configuration is invalid.');

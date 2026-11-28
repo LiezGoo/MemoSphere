@@ -14,7 +14,7 @@ export default function ForgotPasswordPage() {
   const [seconds, setSeconds] = useState(0);
   const [error, setError] = useState('');
   useEffect(() => { if (!seconds) return; const timer = window.setTimeout(() => setSeconds((s) => s - 1), 1000); return () => window.clearTimeout(timer); }, [seconds]);
-  const send = async () => { setBusy(true); setError(''); try { await authService.forgotPassword(email); } catch { /* The response stays neutral for unknown accounts and transient failures. */ } finally { setSent(true); setSeconds(60); setBusy(false); } };
+  const send = async () => { setBusy(true); setError(''); try { await authService.forgotPassword(email); setSent(true); setSeconds(60); } catch { setError('We could not process the request right now. Check your connection and try again.'); } finally { setBusy(false); } };
   const submit = async (event: React.FormEvent) => { event.preventDefault(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) { setError('Enter a valid email address.'); return; } await send(); };
   return <AuthShell eyebrow="Account recovery" title="Forgot your password?" description="Enter your email and we’ll send a reset link if an account exists." footer={<Link href="/login"><ArrowLeft size={14} /> Back to sign in</Link>}>
     <form className="auth-form" onSubmit={(e) => void submit(e)} noValidate>

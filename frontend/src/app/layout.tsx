@@ -3,6 +3,7 @@ import './globals.css';
 import '../styles/futuristic.css';
 import '../styles/files.css';
 import '../styles/beneficiary-portal.css';
+import '../styles/trusted-access.css';
 
 export const metadata: Metadata = {
   title: 'MemoSphere | A quiet place for what matters',

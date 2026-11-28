@@ -1,7 +1,8 @@
 import { environment } from '../../config/environment.js';
+import nodemailer from 'nodemailer';
 
 export type LegacyMailResult = { sent: boolean };
-export type LegacyMailTemplate = 'invitation' | 'owner_warning' | 'release' | 'owner_confirmation' | 'password_reset';
+export type LegacyMailTemplate = 'invitation' | 'owner_warning' | 'release' | 'owner_confirmation' | 'password_reset' | 'trusted_access';
 export type LegacyMailInput = {
   template: LegacyMailTemplate;
   email: string;
@@ -35,6 +36,40 @@ export function validateMailConfiguration(config = environment) {
     if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(address)) throw new Error('MAIL_FROM must be a valid email address or display-name sender.');
   }
   if (config.MAIL_PROVIDER === 'brevo' && (!config.BREVO_API_KEY || !config.MAIL_FROM_EMAIL)) throw new Error('MAIL_PROVIDER=brevo requires BREVO_API_KEY and MAIL_FROM_EMAIL to be configured.');
+  if (config.MAIL_PROVIDER === 'smtp') {
+    const missing = [!config.SMTP_HOST?.trim() ? 'SMTP_HOST' : '', !config.SMTP_PORT ? 'SMTP_PORT' : '', config.SMTP_SECURE === undefined ? 'SMTP_SECURE' : '', config.SMTP_USER === undefined || !config.SMTP_USER.trim() ? 'SMTP_USER' : '', config.SMTP_PASS === undefined || !config.SMTP_PASS ? 'SMTP_PASS' : ''].filter(Boolean);
+    if (missing.length) throw new Error(`MAIL_PROVIDER=smtp requires ${missing.join(', ')} to be configured.`);
+  }
+}
+
+let smtpTransport: ReturnType<typeof nodemailer.createTransport> | undefined;
+function getSmtpTransport() {
+  validateMailConfiguration();
+  smtpTransport ??= nodemailer.createTransport({
+    host: environment.SMTP_HOST,
+    port: environment.SMTP_PORT,
+    secure: environment.SMTP_SECURE === 'true',
+    pool: true,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 10_000,
+    auth: { user: environment.SMTP_USER, pass: environment.SMTP_PASS },
+  });
+  return smtpTransport;
+}
+
+function mapSmtpError(error: unknown): MailDeliveryError {
+  const smtpError = error as { code?: unknown; responseCode?: unknown; command?: unknown; message?: unknown };
+  const code = typeof smtpError?.code === 'string' ? smtpError.code : '';
+  const responseCode = Number(smtpError?.responseCode);
+  const command = typeof smtpError?.command === 'string' ? smtpError.command : '';
+  if (code === 'EAUTH' || responseCode === 535) return new MailDeliveryError('SMTP authentication failed; check SMTP configuration.', 'permanent', undefined, 401);
+  if (command === 'RCPT TO' || (responseCode >= 500 && responseCode < 600 && responseCode !== 535)) return new MailDeliveryError('SMTP rejected the recipient address.', 'permanent', undefined, 422);
+  if (code === 'ETIMEDOUT' || code === 'ESOCKET' || code === 'ECONNECTION' || code === 'ECONNREFUSED' || code === 'ECONNRESET') {
+    if (code === 'ETIMEDOUT' && (command === 'CONN' || command === 'CONNECT' || !command)) console.error("SMTP connection failed. Outbound SMTP ports (25, 465, 587) are blocked on some hosts, including Render's free plan; use an HTTP API provider there.");
+    return new MailDeliveryError('SMTP provider is temporarily unavailable.', 'transient');
+  }
+  return new MailDeliveryError('SMTP provider request failed.', 'transient');
 }
 
 function retryAfterMilliseconds(value: string | null) {
@@ -43,6 +78,16 @@ function retryAfterMilliseconds(value: string | null) {
   if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds * 1000);
   const date = Date.parse(value);
   return Number.isFinite(date) ? Math.max(0, date - Date.now()) : undefined;
+}
+
+async function safeProviderDiagnostic(response: Response) {
+  try {
+    const payload = await response.clone().json() as { name?: unknown; message?: unknown };
+    const parts = [payload.name, payload.message].filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    return parts.join(': ').replace(/\b(Bearer\s+)[^\s,;]+/gi, '$1[redacted]').replace(/\b(api[_ -]?key|authorization|token|password)\s*[:=]\s*[^\s,;]+/gi, '$1=[redacted]').replace(/https?:\/\/[^\s]+/gi, '[url]').replace(/[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}/g, '[email]').slice(0, 300);
+  } catch {
+    return '';
+  }
 }
 
 export interface LegacyMailer {
@@ -69,9 +114,10 @@ function render(input: LegacyMailInput) {
     : '';
   const decline = input.template === 'invitation' && input.declineUrl ? `<p style="margin:12px 32px"><a href="${escapeHtml(input.declineUrl)}" style="color:#6b7280">Decline this invitation</a></p>` : '';
   const reset = input.template === 'password_reset';
+  const transactional = reset || input.template === 'trusted_access';
   const link = input.actionUrl ? `<p style="padding:0 32px;word-break:break-all"><a href="${escapeHtml(input.actionUrl)}">${escapeHtml(input.actionUrl)}</a></p>` : '';
-  const html = `<!doctype html><html><body style="margin:0;background:#f4f6ff;font-family:Arial,sans-serif;color:#101638"><div style="max-width:600px;margin:24px auto;background:#ffffff;border-radius:14px;overflow:hidden"><div style="height:6px;background:#5b6cff"></div><table role="presentation" width="100%" cellspacing="0"><tr><td style="padding:28px 32px 8px"><h1 style="margin:0;font-size:24px">${escapeHtml(input.heading)}</h1></td></tr><tr><td style="padding:12px 32px;color:#4b5563;font-size:16px;line-height:1.6">${safeBody}</td></tr>${action}${reset ? `<tr><td>${link}</td></tr>` : ''}<tr><td>${decline}</td></tr>${reset ? '' : `<tr><td style="padding:24px 32px;color:#6b7280;font-size:13px">You received this email because an owner in MemoSphere named you as a beneficiary or chose to notify you. <a href="${escapeHtml(appUrl('/report-email'))}" style="color:#5b6cff">I don't know this person / report this</a></td></tr>`}</table></div></body></html>`;
-  const text = `${input.heading}\n\n${input.body}${input.actionUrl ? `\n\n${input.actionLabel ?? 'Open MemoSphere'}: ${input.actionUrl}` : ''}${reset && input.actionUrl ? `\n\nCopy this link: ${input.actionUrl}` : reset ? '' : `\n\nWhy: an owner in MemoSphere named you as a beneficiary or chose to notify you.\nReport: ${appUrl('/report-email')}`}`;
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f6ff;font-family:Arial,sans-serif;color:#101638"><div style="max-width:600px;margin:24px auto;background:#ffffff;border-radius:14px;overflow:hidden"><div style="height:6px;background:#5b6cff"></div><table role="presentation" width="100%" cellspacing="0"><tr><td style="padding:28px 32px 8px"><h1 style="margin:0;font-size:24px">${escapeHtml(input.heading)}</h1></td></tr><tr><td style="padding:12px 32px;color:#4b5563;font-size:16px;line-height:1.6">${safeBody}</td></tr>${action}${reset ? `<tr><td>${link}</td></tr>` : ''}<tr><td>${decline}</td></tr>${transactional ? '' : `<tr><td style="padding:24px 32px;color:#6b7280;font-size:13px">You received this email because an owner in MemoSphere named you as a beneficiary or chose to notify you. <a href="${escapeHtml(appUrl('/report-email'))}" style="color:#5b6cff">I don't know this person / report this</a></td></tr>`}</table></div></body></html>`;
+  const text = `${input.heading}\n\n${input.body}${input.actionUrl ? `\n\n${input.actionLabel ?? 'Open MemoSphere'}: ${input.actionUrl}` : ''}${reset && input.actionUrl ? `\n\nCopy this link: ${input.actionUrl}` : transactional ? '' : `\n\nWhy: an owner in MemoSphere named you as a beneficiary or chose to notify you.\nReport: ${appUrl('/report-email')}`}`;
   return { html, text };
 }
 
@@ -95,6 +141,24 @@ export const legacyMailer: LegacyMailer = {
     }
     validateMailConfiguration();
     const rendered = render(input);
+    if (environment.MAIL_PROVIDER === 'smtp') {
+      console.info(JSON.stringify({ level: 'info', event: 'mail_request_initiated', provider: 'smtp', requestId: input.requestId ?? 'unassigned', template: input.template }));
+      try {
+        await getSmtpTransport().sendMail({
+          from: environment.MAIL_FROM_EMAIL ? { name: environment.MAIL_FROM_NAME, address: environment.MAIL_FROM_EMAIL } : environment.SMTP_USER,
+          to: input.email,
+          subject: input.subject,
+          html: rendered.html,
+          text: rendered.text,
+          ...(input.replyTo ? { replyTo: input.replyTo } : {}),
+        });
+        return { sent: true };
+      } catch (error) {
+        const mapped = mapSmtpError(error);
+        console.error(JSON.stringify({ level: 'error', event: 'mail_request_failed', provider: 'smtp', requestId: input.requestId ?? 'unassigned', reason: mapped.status === 401 ? 'authentication' : mapped.status === 422 ? 'recipient_rejected' : 'provider_unavailable' }));
+        throw mapped;
+      }
+    }
     let response: Response;
     console.info(JSON.stringify({ level: 'info', event: 'mail_request_initiated', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', template: input.template }));
     try {
@@ -122,11 +186,15 @@ export const legacyMailer: LegacyMailer = {
       console.error(JSON.stringify({ level: 'error', event: 'mail_request_failed', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', reason: 'network_error' }));
       throw new MailDeliveryError(`${environment.MAIL_PROVIDER} network request failed.`, 'transient');
     }
-    console.info(JSON.stringify({ level: 'info', event: 'mail_response_received', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', status: response.status, ok: response.ok }));
+    const providerDiagnostic = response.ok ? '' : await safeProviderDiagnostic(response);
+    const providerId = response.ok && environment.MAIL_PROVIDER === 'resend'
+      ? (await response.clone().json().catch(() => undefined) as { id?: unknown } | undefined)?.id
+      : undefined;
+    console.info(JSON.stringify({ level: 'info', event: 'mail_response_received', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', status: response.status, ok: response.ok, ...(typeof providerId === 'string' ? { providerMessageId: providerId } : {}), ...(providerDiagnostic ? { providerError: providerDiagnostic } : {}) }));
     if (!response.ok) {
       if (environment.MAIL_PROVIDER === 'resend') {
-        if (response.status === 401 || response.status === 403) throw new MailDeliveryError('Resend rejected the API key, sender domain, or test-mode recipient; check provider configuration.', 'permanent', undefined, response.status);
-        if (response.status === 422) throw new MailDeliveryError('Resend rejected the recipient address.', 'permanent', undefined, response.status);
+        if (response.status === 401 || response.status === 403) throw new MailDeliveryError(`Resend rejected the API key, sender domain, or test-mode recipient${providerDiagnostic ? `: ${providerDiagnostic}` : '; check provider configuration.'}`, 'permanent', undefined, response.status);
+        if (response.status === 422) throw new MailDeliveryError(`Resend rejected the recipient address${providerDiagnostic ? `: ${providerDiagnostic}` : '.'}`, 'permanent', undefined, response.status);
         if (response.status === 429) {
           let quota = false;
           try { const result = await response.clone().json() as { name?: unknown; message?: unknown }; const diagnostic = `${String(result.name ?? '')} ${String(result.message ?? '')}`.toLowerCase(); quota = /daily[_\s-]*(?:quota|limit)|quota[_\s-]*(?:exceeded|reached)|email[_\s-]*limit/.test(diagnostic) || (diagnostic.includes('daily') && diagnostic.includes('sending limit')); } catch { /* Do not log provider response content. */ }

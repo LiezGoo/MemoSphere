@@ -5,6 +5,9 @@ declare global {
     interface Request {
       authenticatedUser?: SafeUser;
       authenticatedUserId?: string;
+      trustedBeneficiaryEmail?: string;
+      trustedBeneficiarySessionId?: string;
+      trustedBeneficiaryRole?: 'BENEFICIARY';
     }
   }
 }

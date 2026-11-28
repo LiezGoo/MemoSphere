@@ -31,7 +31,7 @@ function pending(id: string, template: string, payload: Record<string, unknown> 
   return { id, template, payload, toEmail: 'delivered@resend.dev', idempotencyKey: `key-${id}`, attempts: 0, createdAt: new Date('2026-11-21T10:00:00.000Z') };
 }
 function setPendingRows(rows: ReturnType<typeof pending>[]) {
-  mocks.outboxFindMany.mockImplementation((query: { where: { template: string | { notIn: string[] } } }) => Promise.resolve(rows.filter((row) => typeof query.where.template === 'string' ? row.template === query.where.template : !query.where.template.notIn.includes(row.template))));
+  mocks.outboxFindMany.mockImplementation((query: { where: { id?: string; template: string | { notIn: string[] } } }) => Promise.resolve(rows.filter((row) => (!query.where.id || row.id === query.where.id) && (typeof query.where.template === 'string' ? row.template === query.where.template : !query.where.template.notIn.includes(row.template)))));
 }
 
 beforeEach(() => {
@@ -60,6 +60,16 @@ afterEach(() => {
 });
 
 describe('legacy email outbox Resend behavior', () => {
+  it('dispatches only the requested outbox record for a local password-reset send', async () => {
+    const first = pending('outbox-a', 'invitation', { beneficiaryId: 'beneficiary-a', beneficiaryName: 'A', ownerName: 'Owner' });
+    const target = pending('outbox-target', 'invitation', { beneficiaryId: 'beneficiary-b', beneficiaryName: 'B', ownerName: 'Owner' });
+    setPendingRows([first, target]);
+    await runLegacyJob(now, target.id);
+    expect(mocks.sendInvite).toHaveBeenCalledOnce();
+    expect(mocks.sendInvite).toHaveBeenCalledWith(expect.objectContaining({ email: target.toEmail, idempotencyKey: target.idempotencyKey }));
+    expect(mocks.policyFindMany).not.toHaveBeenCalled();
+  });
+
   it('leaves pending notices queued and notifies owners when the daily quota is already reached', async () => {
     setPendingRows([pending('outbox-a', 'release', { policyId: 'policy-a' }), pending('outbox-b', 'invitation', { beneficiaryId: 'beneficiary-b' })]);
     mocks.outboxCount.mockResolvedValue(100);

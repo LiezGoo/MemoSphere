@@ -20,6 +20,7 @@ import { createBeneficiaryRouter } from './modules/beneficiary/beneficiary.route
 import { createPolicyRouter } from './modules/policy/policy.routes.js';
 import { createLegacyRouter } from './modules/legacy/legacy.routes.js';
 import { createBeneficiaryPortalRouter } from './modules/legacy/beneficiary-portal.routes.js';
+import { createTrustedAccessRouter } from './modules/legacy/trusted-access.routes.js';
 import { createWishesRouter } from './modules/wishes/wishes.routes.js';
 import { createWritingRouter } from './modules/writing/writing.routes.js';
 import { createAIRouter } from './modules/ai/ai.routes.js';
@@ -42,7 +43,7 @@ export function createApp(authService = createAuthService(createAuthRepository(p
   ]);
   application.use(cors({ origin: (origin, callback) => {
     callback(null, !origin || allowedOrigins.has(origin));
-  }, credentials: true }));
+  }, credentials: true, exposedHeaders: ['Retry-After'] }));
   application.use('/uploads', express.static(resolve(process.cwd(), 'public', 'uploads'), { index: false }));
   application.use(express.json({ limit: '100kb' }));
   application.get('/health', (_request, response) => {
@@ -64,6 +65,8 @@ export function createApp(authService = createAuthService(createAuthRepository(p
   application.use('/api/beneficiaries', createBeneficiaryRouter(authService));
   application.use('/api/policies', createPolicyRouter(authService));
   application.use('/api/beneficiary-portal', createBeneficiaryPortalRouter(authService));
+  application.use('/api/trusted-access', (_request, response, next) => { response.setHeader('Cache-Control', 'no-store'); next(); });
+  application.use('/api/trusted-access', createTrustedAccessRouter());
   application.use('/api/legacy', createLegacyRouter(authService));
   application.use('/api/letter-of-wishes', createWishesRouter(authService));
   application.use('/api/diary/writing-modes', createWritingRouter(authService));

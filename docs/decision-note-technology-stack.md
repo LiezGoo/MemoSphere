@@ -101,13 +101,3 @@ Each member should run the check on their own machine and fill in their row. Dat
 | Keys are committed accidentally | Keep `.env` and `.env.local` ignored, use empty values in examples, review `git status` and diffs before committing, and rotate any exposed key immediately. |
 | Google OAuth blocks a teammate | Configure the OAuth consent screen and add team accounts as test users where the project is in testing mode. |
 | Resend rejects unverified senders or test recipients | Confirm the sender domain/address and test-recipient limits; use the existing log mail mode during local development. |
-
-## 8. Acceptance criteria check
-
-| Criterion | Evidence |
-| --- | --- |
-| Decision note lists each technology and why it fits its paradigm | Sections 2 and 3 |
-| A small program calls a Prolog rule from the main language | `tech-check/check.mjs` and `backend/src/access/`; run locally after SWI-Prolog installation |
-| Dependencies are listed in a repository file | `DEPENDENCIES.md` |
-| Decision note is linked in Kaneo | Pending: task owner will add the link to Kaneo |
-

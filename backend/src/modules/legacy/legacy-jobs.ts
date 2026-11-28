@@ -49,10 +49,10 @@ async function enqueue(policyId: string, toEmail: string, template: string, payl
   });
 }
 
-export async function runLegacyJob(now = new Date()) {
+export async function runLegacyJob(now = new Date(), onlyOutboxId?: string) {
   const tokenRetentionCutoff = new Date(now.getTime() - 7 * 86_400_000);
-  if (prisma.passwordResetToken) await prisma.passwordResetToken.deleteMany({ where: { OR: [{ expiresAt: { lt: tokenRetentionCutoff } }, { usedAt: { lt: tokenRetentionCutoff } }] } });
-  const scheduled = await prisma.legacyPolicy.findMany({
+  if (!onlyOutboxId && prisma.passwordResetToken) await prisma.passwordResetToken.deleteMany({ where: { OR: [{ expiresAt: { lt: tokenRetentionCutoff } }, { usedAt: { lt: tokenRetentionCutoff } }] } });
+  const scheduled = onlyOutboxId ? [] : await prisma.legacyPolicy.findMany({
     where: { status: 'ACTIVE', releaseMethod: 'scheduled_date', releaseAt: { not: null }, beneficiary: { status: { in: ['ACCEPTED', 'VERIFIED'] }, userId: { not: null } } },
     include: { owner: { include: { user: true } }, beneficiary: true },
   });
@@ -114,10 +114,10 @@ export async function runLegacyJob(now = new Date()) {
   for (const template of ['release', 'invitation', 'owner_warning']) {
     const remaining = 25 - ordered.length;
     if (remaining <= 0) break;
-    ordered.push(...await prisma.emailOutbox.findMany({ where: { ...ready, template }, orderBy: { createdAt: 'asc' }, take: remaining }));
+    ordered.push(...await prisma.emailOutbox.findMany({ where: { ...ready, ...(onlyOutboxId ? { id: onlyOutboxId } : {}), template }, orderBy: { createdAt: 'asc' }, take: remaining }));
   }
   if (ordered.length < 25) {
-    ordered.push(...await prisma.emailOutbox.findMany({ where: { ...ready, template: { notIn: ['release', 'invitation', 'owner_warning'] } }, orderBy: { createdAt: 'asc' }, take: 25 - ordered.length }));
+    ordered.push(...await prisma.emailOutbox.findMany({ where: { ...ready, ...(onlyOutboxId ? { id: onlyOutboxId } : {}), template: { notIn: ['release', 'invitation', 'owner_warning'] } }, orderBy: { createdAt: 'asc' }, take: 25 - ordered.length }));
   }
   const pending = ordered;
   let dailySent = 0;
@@ -184,7 +184,7 @@ export async function runLegacyJob(now = new Date()) {
         const decipher = createDecipheriv('aes-256-gcm', createHash('sha256').update(key).digest(), Buffer.from(encrypted[0]!, 'hex'));
         decipher.setAuthTag(Buffer.from(encrypted[1]!, 'hex'));
         const resetUrl = Buffer.concat([decipher.update(Buffer.from(encrypted[2]!, 'hex')), decipher.final()]).toString('utf8');
-        const delivery = await legacyMailer.send({ template: 'password_reset', email: email.toEmail, subject: 'Reset your MemoSphere password', preheader: 'Your password reset link expires in 30 minutes.', heading: 'Reset your MemoSphere password', body: 'This link expires in 30 minutes and works once. If you didn\'t ask for this, you can ignore this email; your password will not change.', actionUrl: resetUrl, actionLabel: 'Reset password', idempotencyKey: email.idempotencyKey });
+        const delivery = await legacyMailer.send({ template: 'password_reset', email: email.toEmail, subject: 'Reset your MemoSphere password', preheader: 'Your password reset link expires in 30 minutes.', heading: 'Reset your MemoSphere password', body: 'This link expires in 30 minutes and works once. If you didn\'t ask for this, you can ignore this email; your password will not change.', actionUrl: resetUrl, actionLabel: 'Reset password', idempotencyKey: email.idempotencyKey, requestId: typeof payload.requestId === 'string' ? payload.requestId : undefined });
         if (!delivery.sent) {
           await prisma.emailOutbox.update({ where: { id: email.id }, data: { status: 'failed', attempts: email.attempts + 1, lastError: 'Test-mode recipient was not allowed.' } });
           continue;

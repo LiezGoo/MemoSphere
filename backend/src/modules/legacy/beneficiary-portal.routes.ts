@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
-import { ConflictError, InputValidationError, ResourceNotFound } from '../../exceptions/index.js';
+import { InputValidationError, ResourceNotFound } from '../../exceptions/index.js';
 import { authenticateUser } from '../../middleware/authenticateUser.js';
 import { verifySameOrigin } from '../../middleware/csrfOrigin.js';
 import { createRateLimiter } from '../../middleware/rateLimiter.js';
@@ -121,20 +121,24 @@ export function createBeneficiaryPortalRouter(authService: AuthService) {
         include: { owner: { select: { displayName: true } }, legacyPolicies: { orderBy: { updatedAt: 'desc' }, include: { resources: { select: { resourceType: true } } } } },
         orderBy: { updatedAt: 'desc' },
       });
+      const now = new Date();
       const beneficiaries = await Promise.all(relationships.map(async (beneficiary) => ({
         id: beneficiary.id,
         ownerName: beneficiary.owner.displayName,
         relationship: beneficiary.relationship,
         acceptedAt: beneficiary.verifiedAt,
-        policies: await Promise.all(beneficiary.legacyPolicies.filter((policy) => !['REVOKED', 'EXPIRED'].includes(policy.status)).map(async (policy) => {
+        policies: await Promise.all(beneficiary.legacyPolicies.filter((policy) => ['ACTIVE', 'RELEASED'].includes(policy.status) && (!policy.expiresAt || policy.expiresAt > now)).map(async (policy) => {
           const released = policyIsReleased(policy);
           const resourceCounts = { FILE: policy.resources.filter((resource) => resource.resourceType === 'FILE').length, PLAYLIST: policy.resources.filter((resource) => resource.resourceType === 'PLAYLIST').length, WISHES: policy.resources.filter((resource) => resource.resourceType === 'WISHES').length };
-          if (!released) return { id: policy.id, name: policy.name, status: 'PENDING' as const, releaseMethod: policy.releaseMethod, releaseAt: policy.releaseAt, releaseReadyAt: policy.releaseReadyAt, releasedAt: null, entryCount: 0, categories: [], resourceCounts: { FILE: 0, PLAYLIST: 0, WISHES: 0 } };
-          const [entryCount, categories] = await Promise.all([
-            prisma.diaryEntry.count({ where: { ownerId: beneficiary.ownerId, ...legacyEntryScopeWhere(policy) } }),
+          if (!released) return { id: policy.id, name: policy.name, status: 'PENDING' as const, releaseMethod: policy.releaseMethod, releaseAt: policy.releaseAt, releaseReadyAt: policy.releaseReadyAt, releasedAt: null, entryCount: 0, photoCount: 0, voiceCount: 0, documentCount: 0, categories: [], resourceCounts: { FILE: 0, PLAYLIST: 0, WISHES: 0 } };
+          const [entries, categories] = await Promise.all([
+            prisma.diaryEntry.findMany({ where: { ownerId: beneficiary.ownerId, ...legacyEntryScopeWhere(policy) }, select: { _count: { select: { photos: true, media: true } }, media: { select: { mediaType: true } } } }),
             prisma.diaryEntry.findMany({ where: { ownerId: beneficiary.ownerId, ...legacyEntryScopeWhere(policy) }, distinct: ['category'], select: { category: true } }),
           ]);
-          return { id: policy.id, name: policy.name, status: 'RELEASED' as const, releaseMethod: policy.releaseMethod, releaseAt: policy.releaseAt, releaseReadyAt: null, releasedAt: policy.releasedAt, entryCount, categories: categories.map(({ category }) => category), resourceCounts };
+          const photoCount = entries.reduce((total, entry) => total + entry._count.photos, 0);
+          const voiceCount = entries.reduce((total, entry) => total + entry.media.filter((media) => media.mediaType === 'AUDIO' || media.mediaType === 'VOICE_MESSAGE').length, 0);
+          const releasedEntries = entries.length;
+          return { id: policy.id, name: policy.name, status: 'RELEASED' as const, releaseMethod: policy.releaseMethod, releaseAt: policy.releaseAt, releaseReadyAt: null, releasedAt: policy.releasedAt, entryCount: releasedEntries, photoCount, voiceCount, documentCount: resourceCounts.FILE, categories: categories.map(({ category }) => category), resourceCounts };
         })),
       })));
       response.json({ success: true, data: { beneficiaries } });

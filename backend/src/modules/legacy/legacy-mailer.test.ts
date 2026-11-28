@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+const smtpMocks = vi.hoisted(() => ({ sendMail: vi.fn(), createTransport: vi.fn() }));
+vi.mock('nodemailer', () => ({ default: { createTransport: smtpMocks.createTransport } }));
 import { environment } from '../../config/environment.js';
 import { legacyMailer, MailDeliveryError, validateMailConfiguration } from './legacy-mailer.js';
 
@@ -7,6 +9,11 @@ const original = {
   mailProvider: environment.MAIL_PROVIDER,
   resendApiKey: environment.RESEND_API_KEY,
   mailFrom: environment.MAIL_FROM,
+  smtpHost: environment.SMTP_HOST,
+  smtpPort: environment.SMTP_PORT,
+  smtpSecure: environment.SMTP_SECURE,
+  smtpUser: environment.SMTP_USER,
+  smtpPass: environment.SMTP_PASS,
 };
 const delivered = 'delivered@resend.dev';
 const bounced = 'bounced@resend.dev';
@@ -24,8 +31,79 @@ afterEach(() => {
   environment.MAIL_PROVIDER = original.mailProvider;
   environment.RESEND_API_KEY = original.resendApiKey;
   environment.MAIL_FROM = original.mailFrom;
+  environment.SMTP_HOST = original.smtpHost;
+  environment.SMTP_PORT = original.smtpPort;
+  environment.SMTP_SECURE = original.smtpSecure;
+  environment.SMTP_USER = original.smtpUser;
+  environment.SMTP_PASS = original.smtpPass;
+  smtpMocks.sendMail.mockReset();
+  smtpMocks.createTransport.mockReset();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+describe('SMTP mail provider', () => {
+  function useSmtp() {
+    environment.MAIL_MODE = 'send';
+    environment.MAIL_PROVIDER = 'smtp';
+    environment.SMTP_HOST = 'smtp.example.test';
+    environment.SMTP_PORT = 587;
+    environment.SMTP_SECURE = 'false';
+    environment.SMTP_USER = 'mailer@example.test';
+    environment.SMTP_PASS = 'not-for-logs';
+    smtpMocks.createTransport.mockReturnValue({ sendMail: smtpMocks.sendMail });
+  }
+  const input = { template: 'invitation' as const, email: 'external@gmail.test', subject: 'Invite', preheader: '', heading: 'Invite', body: 'Welcome', idempotencyKey: 'outbox-1' };
+
+  it('sends rendered mail through a pooled transport', async () => {
+    useSmtp();
+    smtpMocks.sendMail.mockResolvedValue({ messageId: 'message-1' });
+    await expect(legacyMailer.send(input)).resolves.toEqual({ sent: true });
+    expect(smtpMocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({ pool: true, connectionTimeout: 10_000, socketTimeout: 10_000, auth: { user: 'mailer@example.test', pass: 'not-for-logs' } }));
+    expect(smtpMocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: input.email, subject: input.subject, text: expect.stringContaining('Welcome') }));
+  });
+
+  it('does not apply the Resend test-recipient guard to SMTP', async () => {
+    useSmtp();
+    environment.MAIL_FROM = 'no-reply@resend.dev';
+    environment.RESEND_TEST_RECIPIENT = 'only-this@example.test';
+    smtpMocks.sendMail.mockResolvedValue({});
+    await expect(legacyMailer.send(input)).resolves.toEqual({ sent: true });
+  });
+
+  it('requires all SMTP settings at startup and names missing variables only', () => {
+    expect(() => validateMailConfiguration({ ...environment, MAIL_PROVIDER: 'smtp', SMTP_HOST: undefined, SMTP_PORT: undefined, SMTP_SECURE: undefined, SMTP_USER: undefined, SMTP_PASS: undefined })).toThrow('SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS');
+  });
+
+  it('classifies SMTP authentication failure as permanent without exposing credentials', async () => {
+    useSmtp();
+    smtpMocks.sendMail.mockRejectedValue(Object.assign(new Error('sensitive details'), { code: 'EAUTH' }));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(legacyMailer.send(input)).rejects.toMatchObject({ kind: 'permanent', status: 401 });
+    expect(log.mock.calls.flat().join(' ')).not.toContain('not-for-logs');
+  });
+
+  it('classifies rejected recipients as permanent invalid address', async () => {
+    useSmtp();
+    smtpMocks.sendMail.mockRejectedValue(Object.assign(new Error('address rejected'), { responseCode: 550, command: 'RCPT TO' }));
+    await expect(legacyMailer.send(input)).rejects.toMatchObject({ kind: 'permanent', status: 422 });
+  });
+
+  it('classifies a connection timeout as temporary and logs the port guidance once', async () => {
+    useSmtp();
+    smtpMocks.sendMail.mockRejectedValue(Object.assign(new Error('timeout'), { code: 'ETIMEDOUT', command: 'CONN' }));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await expect(legacyMailer.send(input)).rejects.toMatchObject({ kind: 'transient' });
+    expect(log.mock.calls.flat().filter((line) => String(line).includes('Outbound SMTP ports'))).toHaveLength(1);
+  });
+
+  it('allows a retry with the same outbox idempotency key after a transient failure', async () => {
+    useSmtp();
+    smtpMocks.sendMail.mockRejectedValueOnce(Object.assign(new Error(), { code: 'ECONNREFUSED' })).mockResolvedValueOnce({ messageId: 'ok' });
+    await expect(legacyMailer.send(input)).rejects.toMatchObject({ kind: 'transient' });
+    await expect(legacyMailer.send(input)).resolves.toEqual({ sent: true });
+    expect(smtpMocks.sendMail).toHaveBeenCalledTimes(2);
+  });
 });
 
 describe('Resend mail provider', () => {

@@ -1,6 +1,6 @@
 import express from 'express';
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
   ownerFindUnique: vi.fn(),
@@ -32,9 +32,11 @@ vi.mock('../legacy/legacy-mailer.js', () => ({
 import { createBeneficiaryRouter } from './beneficiary.routes.js';
 import { errorHandler } from '../../middleware/errorHandler.js';
 import { assignRequestId } from '../../middleware/requestId.js';
+import { environment } from '../../config/environment.js';
 import type { AuthService, SafeUser } from '../auth/auth.types.js';
 
 const user: SafeUser = { id: 'user-a', fullName: 'Owner A', email: 'owner@example.test', accountStatus: 'ACTIVE', createdAt: new Date() };
+const originalMailMode = environment.MAIL_MODE;
 const authService: AuthService = {
   async register() { return user; },
   async login() { return { user, sessionToken: 'session-a', expiresAt: new Date(Date.now() + 60_000) }; },
@@ -60,6 +62,8 @@ beforeEach(() => {
   db.outboxUpdate.mockResolvedValue({ id: 'outbox-a' });
   mailer.sendBeneficiaryInvite.mockResolvedValue({ sent: true });
 });
+
+afterEach(() => { environment.MAIL_MODE = originalMailMode; });
 
 describe('beneficiary invitation delivery', () => {
   it('creates and emails a valid beneficiary invitation', async () => {
@@ -114,6 +118,7 @@ describe('beneficiary invitation delivery', () => {
   });
 
   it('does not report success when the mailer did not send an email', async () => {
+    environment.MAIL_MODE = 'log';
     const diagnosticError = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     mailer.sendBeneficiaryInvite.mockResolvedValue({ sent: false });
     const response = await request(app())

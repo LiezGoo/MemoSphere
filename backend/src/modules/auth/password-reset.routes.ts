@@ -7,6 +7,7 @@ import { createRateLimiter } from '../../middleware/rateLimiter.js';
 import { InputValidationError } from '../../exceptions/index.js';
 import { hashPassword, verifyPassword } from '../../utils/password.js';
 import { createNotification } from '../../utils/notifications.js';
+import { runLegacyJob } from '../legacy/legacy-jobs.js';
 import { forgotPasswordSchema, resetPasswordSchema } from './auth.validation.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -19,19 +20,26 @@ export function createPasswordResetRouter() {
   const router = Router();
   router.post('/forgot-password', limit, emailLimit, async (req, res, next) => {
     const started = Date.now();
+    const requestId = res.locals.requestId;
+    let stage = 'request_received';
+    console.info(JSON.stringify({ level: 'info', event: 'password_reset_request_received', requestId }));
     try {
       const parsed = forgotPasswordSchema.safeParse(req.body);
       if (!parsed.success) throw new InputValidationError(parsed.error.issues[0]?.message ?? 'Enter a valid email address.');
       try {
+        stage = 'account_lookup';
         const user = await prisma.user.findUnique({ where: { email: parsed.data.email }, select: { id: true, email: true, fullName: true } });
         if (user) {
           const now = new Date();
           await prisma.passwordResetToken.updateMany({ where: { userId: user.id, usedAt: null }, data: { usedAt: now } });
           const token = randomBytes(32).toString('hex');
+          stage = 'token_generated';
+          console.info(JSON.stringify({ level: 'info', event: 'password_reset_token_generated', requestId }));
           const expiresAt = new Date(now.getTime() + 30 * 60_000);
           await prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash: digest(token), expiresAt, requestIpHash: req.ip ? digest(req.ip) : null } });
-          const base = environment.APP_BASE_URL;
-          if (!base) throw new Error('APP_BASE_URL is not configured.');
+          stage = 'token_saved';
+          console.info(JSON.stringify({ level: 'info', event: 'password_reset_token_saved', requestId }));
+          const base = environment.APP_BASE_URL ?? environment.FRONTEND_URL;
           const resetUrl = `${base.replace(/\/$/, '')}/reset-password#token=${encodeURIComponent(token)}`;
           const key = environment.RESET_TOKEN_ENCRYPTION_KEY;
           if (!key) throw new Error('Password reset encryption key is not configured.');
@@ -39,12 +47,18 @@ export function createPasswordResetRouter() {
           const cipher = createCipheriv('aes-256-gcm', createHash('sha256').update(key).digest(), iv);
           const ciphertext = Buffer.concat([cipher.update(resetUrl), cipher.final()]);
           const encryptedLink = `${iv.toString('hex')}.${cipher.getAuthTag().toString('hex')}.${ciphertext.toString('hex')}`;
-          const outbox = await prisma.emailOutbox.create({ data: { toEmail: user.email, template: 'password_reset', payload: { encryptedLink, greeting: user.fullName.split(/\s+/)[0] }, idempotencyKey: `password-reset:${digest(token)}` } });
-          void outbox;
+          stage = 'email_queued';
+          const outbox = await prisma.emailOutbox.create({ data: { toEmail: user.email, template: 'password_reset', payload: { encryptedLink, greeting: user.fullName.split(/\s+/)[0], requestId }, idempotencyKey: `password-reset:${digest(token)}` } });
+          console.info(JSON.stringify({ level: 'info', event: 'password_reset_email_queued', requestId }));
+          if (environment.NODE_ENV === 'development') {
+            stage = 'email_dispatch';
+            console.info(JSON.stringify({ level: 'info', event: 'password_reset_email_dispatch_started', requestId }));
+            await runLegacyJob(new Date(), outbox.id);
+          }
         }
       } catch (error) {
         if (error instanceof InputValidationError) throw error;
-        console.error(JSON.stringify({ level: 'error', requestId: res.locals.requestId, operation: 'password_reset_request' }));
+        console.error(JSON.stringify({ level: 'error', event: 'password_reset_request_failed', requestId, stage, errorName: error instanceof Error ? error.name : typeof error }));
       }
       const remaining = 250 - (Date.now() - started);
       if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));

@@ -5,9 +5,9 @@ import BrandLogo from '@/components/brand-logo';
 import { GlassCard } from '@/components/glass-ui';
 import HeroPlanetArt from '@/components/hero-planet-art';
 
-export default function AuthShell({ children, eyebrow, title, description, footer }: { children: ReactNode; eyebrow: string; title: string; description: string; footer: ReactNode }) {
+export default function AuthShell({ children, eyebrow, title, description, footer, className = '' }: { children: ReactNode; eyebrow: string; title: string; description: string; footer: ReactNode; className?: string }) {
   return (
-    <main className="auth-page">
+    <main className={`auth-page ${className}`}>
       <div className="auth-atmosphere" aria-hidden="true"><AuroraAtmosphere className="auth-aurora" /><span className="auth-edge-orb auth-edge-orb-violet" /></div>
       <header className="auth-header">
         <a className="auth-brand" href="/" aria-label="MemoSphere home">
