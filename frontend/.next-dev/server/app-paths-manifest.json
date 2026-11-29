@@ -1,8 +1,1 @@
-{
-  "/beneficiary-portal/invitation/page": "app/beneficiary-portal/invitation/page.js",
-  "/trusted/sign-in/page": "app/trusted/sign-in/page.js",
-  "/(dashboard)/dashboard/page": "app/(dashboard)/dashboard/page.js",
-  "/(dashboard)/beneficiaries/page": "app/(dashboard)/beneficiaries/page.js",
-  "/(dashboard)/my-diary/page": "app/(dashboard)/my-diary/page.js",
-  "/(dashboard)/files/page": "app/(dashboard)/files/page.js"
-}
+{}

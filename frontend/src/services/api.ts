@@ -1,7 +1,11 @@
 import type { ApiDiaryEntry, DashboardApiResponse } from '@/types';
 import type { AuthUser } from '@/components/auth-provider';
 
-const apiBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? (process.env.NODE_ENV === 'development' ? 'http://localhost:4000' : '');
+// In production, keep API calls same-origin so the backend's host-only session
+// cookie belongs to the frontend host and is available to its route middleware.
+const apiBaseUrl = process.env.NODE_ENV === 'development'
+  ? process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000'
+  : '';
 
 export class ApiError extends Error {
   constructor(public readonly status: number, message: string, public readonly requestId?: string, public readonly url?: string, public readonly retryAfterSeconds?: number) {
@@ -51,9 +55,6 @@ export type BeneficiaryPortalPolicy = { id: string; name: string; status: 'PENDI
 export type BeneficiaryPortalOverview = { beneficiaries: { id: string; ownerName: string; relationship: string | null; acceptedAt: string | null; policies: BeneficiaryPortalPolicy[] }[] };
 
 export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  if (!apiBaseUrl) {
-    throw new Error('NEXT_PUBLIC_API_BASE_URL is not configured for this deployment.');
-  }
   const headers = new Headers(options?.headers);
   if (!(typeof FormData !== 'undefined' && options?.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');

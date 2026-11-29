@@ -5,7 +5,7 @@ type AppRoutes = "/" | "/activity-logs" | "/ai-diary" | "/beneficiaries" | "/ben
 type PageRoutes = never
 type LayoutRoutes = "/"
 type RedirectRoutes = never
-type RewriteRoutes = never
+type RewriteRoutes = "/api/[[...path]]"
 type Routes = AppRoutes | PageRoutes | LayoutRoutes | RedirectRoutes | RewriteRoutes
 
 
@@ -13,6 +13,7 @@ interface ParamMap {
   "/": {}
   "/activity-logs": {}
   "/ai-diary": {}
+  "/api/[[...path]]": { "path"?: string[]; }
   "/beneficiaries": {}
   "/beneficiary-portal": {}
   "/beneficiary-portal/invitation": {}
