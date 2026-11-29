@@ -1,11 +1,11 @@
 import type { ErrorRequestHandler } from 'express';
-import { AppError } from '../exceptions/index.js';
+import { AppError, LexicalError, PolicySyntaxError, TamperDetected } from '../exceptions/index.js';
 
 export const errorHandler: ErrorRequestHandler = (error, request, response, next) => {
   void next;
   const requestId = String(response.locals.requestId ?? 'unassigned');
   if (error instanceof AppError) {
-    response.status(error.statusCode).json({ success: false, error: { code: error.code, message: error.message, requestId } });
+    response.status(error.statusCode).json({ success: false, error: { code: error.code, message: error.message, ...(error instanceof TamperDetected ? { diagnostic: error.diagnostic } : {}), ...(error instanceof LexicalError ? { category: error.category, line: error.line, column: error.column, ...(error.lexeme ? { lexeme: error.lexeme } : {}) } : {}), ...(error instanceof PolicySyntaxError ? { line: error.line, column: error.column, expected: error.expected, actual: error.actual } : {}), requestId } });
     return;
   }
 

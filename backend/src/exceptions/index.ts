@@ -7,8 +7,29 @@ export class AppError extends Error {
 
 export class AccessDenied extends AppError { constructor(message = 'Access denied.') { super(403, message, 'ACCESS_DENIED'); } }
 export class AmbiguousName extends Error {}
-export class TamperDetected extends Error {}
-export class PolicySyntaxError extends Error {}
+export interface TamperDiagnostic {
+	readonly sequence: number;
+	readonly entryId?: string;
+	readonly reason: string;
+	readonly expectedPreviousHash?: string;
+	readonly actualPreviousHash?: string;
+}
+
+export class TamperDetected extends AppError {
+	constructor(public readonly diagnostic: TamperDiagnostic) {
+		super(409, `Chain integrity failure at sequence ${diagnostic.sequence}: ${diagnostic.reason}.`, 'TAMPER_DETECTED');
+	}
+}
+export class LexicalError extends AppError {
+	constructor(message: string, public readonly line: number, public readonly column: number, public readonly category: string, public readonly lexeme?: string) {
+		super(400, message, 'POLICY_LEXICAL_ERROR');
+	}
+}
+export class PolicySyntaxError extends AppError {
+	constructor(message: string, public readonly line: number, public readonly column: number, public readonly expected?: string, public readonly actual?: string) {
+		super(400, message, 'POLICY_SYNTAX_ERROR');
+	}
+}
 export class EntryNotFound extends AppError { constructor(message = 'Diary entry not found.') { super(404, message, 'ENTRY_NOT_FOUND'); } }
 export class ResourceNotFound extends AppError { constructor(message = 'Resource not found.') { super(404, message, 'NOT_FOUND'); } }
 export class InvalidPolicyState extends Error {}

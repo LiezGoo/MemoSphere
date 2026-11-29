@@ -2,7 +2,7 @@ import { Router, type RequestHandler } from 'express';
 import { RequestValidationError } from '../../exceptions/index.js';
 import { authenticateUser } from '../../middleware/authenticateUser.js';
 import type { AuthService } from '../auth/auth.types.js';
-import { createDiaryEntry, deleteDiaryEntry, getDiaryEntry, listDiaryEntries, setDiaryEntryArchived, setDiaryEntryFavorite, updateDiaryEntry } from './diary.service.js';
+import { createDiaryEntry, deleteDiaryEntry, getDiaryEntry, listDiaryEntries, setDiaryEntryArchived, setDiaryEntryFavorite, updateDiaryEntry, verifyDiaryEntryChain } from './diary.service.js';
 import { diaryCreateSchema, diaryEmotionSchema, diaryFavoriteSchema, diaryListSchema, diaryUpdateSchema } from './diary.validation.js';
 import { prisma } from '../../config/prisma.js';
 import { getOwnerForUser } from '../../utils/owner.js';
@@ -16,6 +16,9 @@ diaryRouter.get('/entries', async (request, response, next) => {
 });
 diaryRouter.post('/entries', async (request, response, next) => {
   try { const parsed = diaryCreateSchema.safeParse(request.body); if (!parsed.success) throw new RequestValidationError(parsed.error.issues[0]?.message ?? 'Invalid diary entry.'); response.status(201).json({ success: true, data: { entry: await createDiaryEntry(request.authenticatedUserId!, parsed.data) } }); } catch (error) { next(error); }
+});
+diaryRouter.get('/entries/chain/verify', async (request, response, next) => {
+  try { response.setHeader('Cache-Control', 'private, no-store'); response.json({ success: true, data: await verifyDiaryEntryChain(request.authenticatedUserId!) }); } catch (error) { next(error); }
 });
 diaryRouter.patch('/entries/:id/favorite', async (request, response, next) => {
   try {
@@ -57,7 +60,7 @@ diaryRouter.patch('/entries/:id/emotion', async (request, response, next) => {
     if (typeof id !== 'string' || id.length === 0) throw new RequestValidationError('A diary entry ID is required.');
     const parsed = diaryEmotionSchema.safeParse(request.body);
     if (!parsed.success) throw new RequestValidationError('Choose a valid emotion.');
-    const entry = await updateDiaryEntry(request.authenticatedUserId!, id, { emotion: parsed.data.emotion });
+    await updateDiaryEntry(request.authenticatedUserId!, id, { emotion: parsed.data.emotion });
     await prisma.diaryEntry.update({ where: { id }, data: { emotionConfidence: 1, emotionReason: 'Manually confirmed by the entry owner.', emotionSource: 'MANUAL', emotionUpdatedAt: new Date() } });
     response.json({ success: true, data: { entry: await getDiaryEntry(request.authenticatedUserId!, id) } });
   } catch (error) { next(error); }

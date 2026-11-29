@@ -263,6 +263,9 @@ model Owner {
   updatedAt     DateTime         @updatedAt
   user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   diaryEntries  DiaryEntry[]
+  finalizedEntries FinalizedDiaryEntry[]
+  finalizedEntryCount Int @default(0)
+  finalizedEntryHead String @default("0000000000000000000000000000000000000000000000000000000000000000") @db.Char(64)
   beneficiaries Beneficiary[]
   vault         Vault?
   protocols     Protocol[]
@@ -330,6 +333,24 @@ model DiaryEntry {
   @@index([ownerId, status])
   @@index([ownerId, isFavorite, status])
   @@map("diary_entries")
+}
+
+/// Immutable audit snapshot. Mutable diary records remain the editable working copy.
+model FinalizedDiaryEntry {
+  id           String   @id
+  ownerId      String
+  sequence     Int
+  content      String   @db.LongText
+  entryType    String   @db.VarChar(80)
+  createdAt    DateTime
+  previousHash String   @db.Char(64)
+  hash         String   @db.Char(64)
+  owner        Owner    @relation(fields: [ownerId], references: [id], onDelete: Restrict)
+
+  @@unique([ownerId, sequence])
+  @@unique([ownerId, id])
+  @@index([ownerId, sequence])
+  @@map("finalized_diary_entries")
 }
 
 model UserFile {
@@ -491,9 +512,9 @@ model LegacyPolicy {
   releaseTokens         LegacyReleaseToken[]
   resources             LegacyPolicyResource[]
 
+  @@unique([ownerId, beneficiaryId, activeScopeKey])
   @@index([ownerId, status])
   @@index([beneficiaryId])
-  @@unique([ownerId, beneficiaryId, activeScopeKey])
   @@map("legacy_policies")
 }
 

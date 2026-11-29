@@ -26,46 +26,6 @@
       "static/chunks/main-app.js",
       "static/chunks/app/(dashboard)/dashboard/page.js"
     ],
-    "/(dashboard)/beneficiaries/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/beneficiaries/page.js"
-    ],
-    "/verify-email/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/verify-email/page.js"
-    ],
-    "/beneficiary-portal/invitation/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/beneficiary-portal/invitation/page.js"
-    ],
-    "/trusted/sign-in/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/trusted/sign-in/page.js"
-    ],
-    "/(auth)/register/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(auth)/register/page.js"
-    ],
-    "/(dashboard)/legacy-policy/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/legacy-policy/page.js"
-    ],
-    "/(dashboard)/files/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/files/page.js"
-    ],
-    "/beneficiary-portal/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/beneficiary-portal/page.js"
-    ],
     "/(dashboard)/my-diary/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
@@ -81,10 +41,20 @@
       "static/chunks/main-app.js",
       "static/chunks/app/(dashboard)/writing-modes/page.js"
     ],
-    "/(dashboard)/profile/page": [
+    "/(dashboard)/files/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/profile/page.js"
+      "static/chunks/app/(dashboard)/files/page.js"
+    ],
+    "/(dashboard)/beneficiaries/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/(dashboard)/beneficiaries/page.js"
+    ],
+    "/(dashboard)/legacy-policy/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/(dashboard)/legacy-policy/page.js"
     ],
     "/(dashboard)/letter-of-wishes/page": [
       "static/chunks/webpack.js",
