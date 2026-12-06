@@ -17,8 +17,3 @@ CREATE TABLE `finalized_diary_entries` (
   PRIMARY KEY (`id`),
   CONSTRAINT `finalized_diary_entries_ownerId_fkey` FOREIGN KEY (`ownerId`) REFERENCES `owners`(`id`) ON DELETE RESTRICT ON UPDATE CASCADE
 ) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-
-CREATE TRIGGER `finalized_diary_entries_no_update` BEFORE UPDATE ON `finalized_diary_entries`
-FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Finalized diary entries are append-only';
-CREATE TRIGGER `finalized_diary_entries_no_delete` BEFORE DELETE ON `finalized_diary_entries`
-FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Finalized diary entries are append-only';

@@ -15,7 +15,7 @@ export const errorHandler: ErrorRequestHandler = (error, request, response, next
   }
 
   const diagnostic = typeof error === 'object' && error !== null
-    ? Object.fromEntries(['code', 'clientVersion'].filter((key) => key in error).map((key) => [key, (error as Record<string, unknown>)[key]]))
+    ? Object.fromEntries(['code', 'clientVersion', 'meta'].filter((key) => key in error).map((key) => [key, (error as Record<string, unknown>)[key]]))
     : {};
   const details = error instanceof Error
     ? { name: error.name, message: error.message, stack: error.stack, ...diagnostic }
