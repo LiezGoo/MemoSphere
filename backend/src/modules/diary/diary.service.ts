@@ -86,7 +86,7 @@ export async function createDiaryEntry(userId: string, input: z.infer<typeof dia
     await updateEntry(created.id, { entryDate: created.createdAt, previousHash: finalized.previousHash, contentHash: finalized.hash }, transaction);
     await recordAudit({ ownerId: owner.id, actorUserId: userId, action: 'DIARY_ENTRY_CREATED', resourceType: 'DIARY_ENTRY', resourceId: created.id, result: 'ALLOWED' }, transaction);
     return created;
-  });
+  }, { timeout: 15_000 });
   return toEntry(await findEntry(owner.id, entry.id));
 }
 
