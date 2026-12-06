@@ -2,7 +2,7 @@
 
 import {
   Archive, ArrowUp, ArrowUpRight, BookHeart, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Grid2X2, Heart, Image as ImageIcon, KeyRound,
-  ImagePlus, List as ListIcon, Mic, MoreHorizontal, Music2, Plus, RotateCcw, Search, ShieldCheck, Sparkles, Trash2, UsersRound, X,
+  ImagePlus, List as ListIcon, Mic, MoreHorizontal, Music2, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, UsersRound, X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -199,7 +199,7 @@ function groupDiaryByDay(entries: ApiDiaryEntry[]) {
   return [...groups.entries()].map(([key, group]) => ({ key, ...group }));
 }
 
-function DiaryView({ searchQuery = '', showSearch = false }: { searchQuery?: string; showSearch?: boolean }) {
+function DiaryView() {
   const [entries, setEntries] = useState<ApiDiaryEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -221,7 +221,6 @@ function DiaryView({ searchQuery = '', showSearch = false }: { searchQuery?: str
   const load = useCallback(async (nextPage = 1, append = false) => {
     if (append) setLoadingMore(true); else { setLoading(true); setError(null); }
     const params = new URLSearchParams({ page: String(nextPage), pageSize: viewMode === 'calendar' ? '100' : '20', sort });
-    if (searchQuery) params.set('search', searchQuery);
     for (const [key, value] of Object.entries(filters)) if (value) params.set(key, 'true');
     if (viewMode === 'calendar') {
       const start = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1);
@@ -245,7 +244,7 @@ function DiaryView({ searchQuery = '', showSearch = false }: { searchQuery?: str
       setLoading(false);
       setLoadingMore(false);
     }
-  }, [calendarMonth, filters, searchQuery, sort, viewMode]);
+  }, [calendarMonth, filters, sort, viewMode]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { const id = new URLSearchParams(window.location.search).get('entry'); if (!id) return; diaryService.get(id).then(setSelected).catch((reason) => setSelectedError(reason instanceof ApiError ? reason.message : 'Unable to load this entry.')); }, []);
   const remove = async () => { if (!target) return; try { await diaryService.remove(target.id); setTarget(null); if (selected?.id === target.id) setSelected(null); void load(); } catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to delete entry.'); setTarget(null); } };
@@ -256,7 +255,7 @@ function DiaryView({ searchQuery = '', showSearch = false }: { searchQuery?: str
   const [voice, setVoice] = useState(false); const [voiceEntry, setVoiceEntry] = useState(false); const [transcript, setTranscript] = useState(''); const [sourceTranscript, setSourceTranscript] = useState(''); const [recording, setRecording] = useState(false); const [saving, setSaving] = useState(false); const [createError, setCreateError] = useState('');
   const editor = useRef<HTMLTextAreaElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (entries.length === 0 && !searchQuery) editor.current?.focus(); }, [entries.length, searchQuery]);
+  useEffect(() => { if (entries.length === 0) editor.current?.focus(); }, [entries.length]);
   const setContent = (value: string) => { setDraft((current) => ({ ...current, originalContent: value })); if (editor.current) { editor.current.style.height = 'auto'; editor.current.style.height = `${Math.min(editor.current.scrollHeight, 192)}px`; } };
   const selectPhotos = async (files: FileList | File[]) => {
     const selected = Array.from(files);
@@ -333,7 +332,6 @@ function DiaryView({ searchQuery = '', showSearch = false }: { searchQuery?: str
       </div>{voice && <div className="diary-voice-actions"><span className={recording ? 'recording-indicator' : ''}>{recording ? 'Recording…' : 'Voice entry'}</span><button type="button" aria-label="Cancel voice entry" onClick={() => { setVoice(false); setVoiceEntry(false); setTranscript(''); setSourceTranscript(''); setRecording(false); }}>×</button><button type="button" aria-label="Use transcription" disabled={!sourceTranscript} onClick={() => { setContent(transcript); setVoice(false); }}><Check size={17} /></button></div>}
       {createError && <p className="field-error" role="alert">{createError}</p>}<div className="diary-composer-foot"><span>Enter for a new line · Ctrl/Cmd + Enter to save</span>{(draft.originalContent.trim() || photos.length > 0) && <button type="button" onClick={() => void createEntry()} disabled={saving || photos.some((photo) => photo.progress < 100 && !photo.error)}>{saving ? 'Saving…' : 'Save diary entry'}</button>}</div>
     </div>
-    {showSearch && <div className="diary-library-search-summary"><Search size={15} /><span>Results for <strong>{searchQuery}</strong></span>{!error && <span className="diary-entry-count">{total} {total === 1 ? 'entry' : 'entries'}</span>}</div>}
     <section className="diary-library-toolbar" aria-label="Diary organization">
       <div className="diary-library-toolbar-top"><strong>{filters.archived ? 'Archived entries' : 'Your entries'} {!error && <span>{total}</span>}</strong>
         <div className="diary-library-options">
@@ -354,7 +352,7 @@ function DiaryView({ searchQuery = '', showSearch = false }: { searchQuery?: str
         {activeFilters && <button type="button" className="diary-clear-filters" onClick={clearFilters}>Clear filters</button>}
       </div>
     </section>
-    {error ? <StateMessage title="Diary unavailable" message={error} retry={() => void load()} /> : loading ? <div className="diary-skeleton" role="status" aria-label="Loading diary entries"><i /><i /><i /></div> : !entries.length ? <div className="diary-empty-library"><BookHeart size={24} /><h2>{activeFilters || searchQuery ? 'No entries match these filters' : 'Your saved moments will find a home here.'}</h2><p>{activeFilters ? 'Try clearing one or more filters.' : searchQuery ? 'Try another search in the header.' : 'Write your first entry to begin.'}</p>{activeFilters && <Button variant="secondary" onClick={clearFilters}>Clear filters</Button>}</div> : viewMode === 'calendar' ? <section className="diary-calendar" aria-label="Diary calendar">
+    {error ? <StateMessage title="Diary unavailable" message={error} retry={() => void load()} /> : loading ? <div className="diary-skeleton" role="status" aria-label="Loading diary entries"><i /><i /><i /></div> : !entries.length ? <div className="diary-empty-library"><BookHeart size={24} /><h2>{activeFilters ? 'No entries match these filters' : 'Your saved moments will find a home here.'}</h2><p>{activeFilters ? 'Try clearing one or more filters.' : 'Write your first entry to begin.'}</p>{activeFilters && <Button variant="secondary" onClick={clearFilters}>Clear filters</Button>}</div> : viewMode === 'calendar' ? <section className="diary-calendar" aria-label="Diary calendar">
       <header className="diary-calendar-heading"><button type="button" className="icon-button" aria-label="Previous month" onClick={() => { setSelectedCalendarDate(''); setCalendarMonth((date) => new Date(date.getFullYear(), date.getMonth() - 1, 1)); }}><ChevronLeft size={18} /></button><h2>{calendarMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><button type="button" className="icon-button" aria-label="Next month" onClick={() => { setSelectedCalendarDate(''); setCalendarMonth((date) => new Date(date.getFullYear(), date.getMonth() + 1, 1)); }}><ChevronRight size={18} /></button></header>
       <div className="diary-calendar-grid" role="grid" aria-label={calendarMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}>{['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => <span className="diary-calendar-weekday" role="columnheader" key={day}>{day}</span>)}{calendarCells.map((date, index) => { if (!date) return <span className="diary-calendar-blank" role="gridcell" key={'blank-' + index} />; const key = dateKey(date); const dayEntries = entriesByDate.get(key) ?? []; return <button type="button" role="gridcell" key={key} className={'diary-calendar-day' + (selectedCalendarDate === key ? ' is-selected' : '') + (dayEntries.length ? ' has-entries' : '')} aria-label={date.toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) + (dayEntries.length ? ', ' + dayEntries.length + ' entries' : ', no entries')} aria-pressed={selectedCalendarDate === key} onClick={() => setSelectedCalendarDate(key)}><span>{date.getDate()}</span>{dayEntries.length > 0 && <small>{dayEntries.length}</small>}</button>; })}</div>
       {selectedCalendarDate && <div className="diary-calendar-selected"><h3>{new Date(selectedCalendarDate + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })} <span>{entriesByDate.get(selectedCalendarDate)?.length ?? 0}</span></h3>{entriesByDate.get(selectedCalendarDate)?.length ? entriesByDate.get(selectedCalendarDate)!.map((entry) => renderEntry(entry, 'list')) : <p>No entries on this date.</p>}</div>}
@@ -592,4 +590,4 @@ function CreateEntryDialog({ onClose, onSaved }: { onClose: () => void; onSaved:
     <div className="dialog-actions"><Button type="button" variant="secondary" onClick={close} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving || (inputMode === 'VOICE' && !transcript.trim())}>{isSaving ? 'Saving...' : 'Save diary entry'}</Button></div>
   </form>{confirmDiscard && <ConfirmDialog title="Discard this diary entry?" description="Your unsaved diary entry and recording will be discarded." confirmLabel="Discard entry" onClose={() => setConfirmDiscard(false)} onConfirm={() => { setConfirmDiscard(false); onClose(); }} />}</Modal>;
 }
-export default function LiveAppShell() { const pathname = usePathname(); const router = useRouter(); const [create, setCreate] = useState(false); const query = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('q') ?? '' : ''; const page = pathname === '/my-diary' || pathname === '/saved-information' ? <DiaryView searchQuery={pathname === '/saved-information' ? query : ''} showSearch={pathname === '/saved-information'} /> : pathname === '/files' ? <FilesPage /> : pathname === '/beneficiaries' ? <BeneficiariesPage /> : pathname === '/legacy-policy' ? <PolicyView /> : pathname === '/letter-of-wishes' ? <WishesEditor /> : pathname === '/activity-logs' ? <ActivityView /> : pathname === '/ai-diary' ? <AssistantView /> : pathname === '/writing-modes' ? <WritingView /> : pathname === '/settings' ? <SettingsView /> : pathname === '/profile' ? <ProfileSettings /> : <DashboardView onWrite={() => setCreate(true)} />; return <><div className="page-content"><div className="page-content-inner">{page}</div></div>{create && <CreateEntryDialog onClose={() => setCreate(false)} onSaved={() => { setCreate(false); router.refresh(); }} />}</>; }
+export default function LiveAppShell() { const pathname = usePathname(); const router = useRouter(); const [create, setCreate] = useState(false); const page = pathname === '/my-diary' ? <DiaryView /> : pathname === '/files' ? <FilesPage /> : pathname === '/beneficiaries' ? <BeneficiariesPage /> : pathname === '/legacy-policy' ? <PolicyView /> : pathname === '/letter-of-wishes' ? <WishesEditor /> : pathname === '/activity-logs' ? <ActivityView /> : pathname === '/ai-diary' ? <AssistantView /> : pathname === '/writing-modes' ? <WritingView /> : pathname === '/settings' ? <SettingsView /> : pathname === '/profile' ? <ProfileSettings /> : <DashboardView onWrite={() => setCreate(true)} />; return <><div className="page-content"><div className="page-content-inner">{page}</div></div>{create && <CreateEntryDialog onClose={() => setCreate(false)} onSaved={() => { setCreate(false); router.refresh(); }} />}</>; }
