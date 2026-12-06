@@ -643,7 +643,6 @@ button { cursor: pointer; }
 .sidebar.collapsed .brand-name, .sidebar.collapsed .nav-label, .sidebar.collapsed .nav-item span, .sidebar.collapsed .privacy-mini span, .sidebar.collapsed .privacy-mini, .sidebar.collapsed .logout-button span { display: none; }
 .sidebar.collapsed .brand, .sidebar.collapsed .nav-item { justify-content: center; }
 .brand { display: flex; align-items: center; gap: 10px; height: 33px; padding: 0 11px; margin-bottom: 42px; }
-.brand-mark { width: 32px; height: 32px; display: grid; place-items: center; color: #fff; background: var(--blue); border-radius: 10px; box-shadow: 0 6px 12px rgba(47, 91, 232, .2); }
 .brand-name { font-family: Georgia, serif; font-size: 24px; letter-spacing: -.5px; }
 .sidebar-scroll { flex: 1; overflow-y: auto; }
 .nav-label, .eyebrow, .field-label { margin: 0 11px 11px; color: #9aa5b9; font-size: 10px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }
@@ -897,7 +896,6 @@ body {
 .app-shell { min-height: 100vh; background: transparent; }
 .sidebar { width: 220px; flex-basis: 220px; position: fixed; inset: 0 auto auto 0; height: 100dvh; padding: 24px 12px 16px; background: var(--surface-glass); border: 1px solid var(--border-glass); border-radius: var(--radius-card); box-shadow: var(--shadow-glass); backdrop-filter: blur(18px) saturate(140%); }
 .brand { justify-content: center; gap: 9px; height: auto; margin-bottom: 34px; }
-.brand-mark { width: 38px; height: 38px; color: var(--color-text); background: linear-gradient(135deg, var(--color-primary), var(--color-secondary)); border-radius: 14px; box-shadow: var(--shadow-glow); }
 .brand-name { color: var(--color-text); font-family: 'Inter', sans-serif; font-size: 20px; font-weight: 700; letter-spacing: -.04em; }
 .nav-label, .eyebrow, .field-label { color: var(--color-subtle); letter-spacing: .16em; }
 .nav-item { min-height: 42px; margin: 5px 0; color: var(--color-muted); border-radius: var(--radius-pill); transition: transform var(--ease-ui), background var(--ease-ui), color var(--ease-ui), box-shadow var(--ease-ui); }
@@ -2066,7 +2064,6 @@ body { overflow-x: hidden; overflow-y: auto; }
 .auth-edge-orb { width: clamp(90px, 13vw, 180px); aspect-ratio: 1; position: absolute; right: 7%; bottom: 8%; border-radius: 50%; background: radial-gradient(circle at 32% 28%, color-mix(in srgb, var(--color-accent-start) 70%, var(--color-text-primary)), var(--color-accent-start) 48%, color-mix(in srgb, var(--color-bg-2) 88%, transparent)); box-shadow: var(--shadow-glow); filter: blur(4px); animation: dashboard-drift 16s ease-in-out infinite reverse; }
 .auth-header { width: min(100%, 1440px); height: var(--auth-header-height); min-height: var(--auth-header-height); flex: 0 0 var(--auth-header-height); display: flex; align-items: center; margin-inline: auto; }
 .auth-brand { display: inline-flex; align-items: center; gap: 11px; color: var(--color-text-primary); font-family: Georgia, serif; font-size: 23px; font-weight: 600; }
-.auth-brand .brand-mark { width: 44px; height: 44px; display: grid; place-items: center; border-radius: var(--radius-panel); background: linear-gradient(135deg, var(--color-accent-start), var(--color-accent-end)); box-shadow: var(--shadow-glow); }
 .auth-brand .brand-logo-image { width: 38px; height: 38px; }
 .auth-layout { width: min(100%, 1440px); min-height: 0; flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); align-items: center; gap: clamp(20px, 4vw, 64px); margin-inline: auto; padding-block: clamp(4px, .7vh, 14px); }
 .auth-aside { min-width: 0; min-height: 0; height: 100%; position: relative; display: flex; flex-direction: column; justify-content: center; padding: 12px 0 56px; background: transparent; }

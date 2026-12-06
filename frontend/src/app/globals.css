@@ -34,7 +34,6 @@ button { cursor: pointer; }
 .sidebar.collapsed .brand-name, .sidebar.collapsed .nav-label, .sidebar.collapsed .nav-item span, .sidebar.collapsed .privacy-mini span, .sidebar.collapsed .privacy-mini, .sidebar.collapsed .logout-button span { display: none; }
 .sidebar.collapsed .brand, .sidebar.collapsed .nav-item { justify-content: center; }
 .brand { display: flex; align-items: center; gap: 10px; height: 33px; padding: 0 11px; margin-bottom: 42px; }
-.brand-mark { width: 32px; height: 32px; display: grid; place-items: center; color: #fff; background: var(--blue); border-radius: 10px; box-shadow: 0 6px 12px rgba(47, 91, 232, .2); }
 .brand-name { font-family: Georgia, serif; font-size: 24px; letter-spacing: -.5px; }
 .sidebar-scroll { flex: 1; overflow-y: auto; }
 .nav-label, .eyebrow, .field-label { margin: 0 11px 11px; color: #9aa5b9; font-size: 10px; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }

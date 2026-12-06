@@ -11,7 +11,7 @@ export default function AuthShell({ children, eyebrow, title, description, foote
       <div className="auth-atmosphere" aria-hidden="true"><AuroraAtmosphere className="auth-aurora" /><span className="auth-edge-orb auth-edge-orb-violet" /></div>
       <header className="auth-header">
         <a className="auth-brand" href="/" aria-label="MemoSphere home">
-          <span className="brand-mark"><BrandLogo /></span><span>MemoSphere</span>
+          <BrandLogo /><span>MemoSphere</span>
         </a>
       </header>
       <div className="auth-layout">

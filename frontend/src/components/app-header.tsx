@@ -1,12 +1,12 @@
 'use client';
 
 import { Bell, BookHeart, Clock3, CircleUserRound, LogOut, Settings, ShieldCheck, Sparkles, BellRing } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { authService, beneficiaryPortalService, notificationsService, profileService, type NotificationItem, type Profile } from '@/services/api';
 import { useAuth } from '@/components/auth-provider';
+import BrandLogo from '@/components/brand-logo';
 
 function relativeTime(value: string) {
   const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000);
@@ -155,13 +155,7 @@ export default function AppHeader({ sidebarCollapsed, mobileOpen, isMobile, onMe
           aria-controls="app-sidebar"
           onClick={toggleHeaderMenu}
         >
-          <Image
-            src="/images/logoo.png"
-            alt="MemoSphere Logo"
-            width={36}
-            height={36}
-            className="app-header-logo-image"
-          />
+          <BrandLogo className="app-header-logo-image" />
         </button>
         <strong className="app-header-title">MemoSphere</strong>
       </div>
