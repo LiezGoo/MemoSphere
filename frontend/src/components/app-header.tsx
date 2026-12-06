@@ -29,11 +29,12 @@ function NotificationIcon({ type }: { type: NotificationItem['type'] }) {
 type AppHeaderProps = {
   sidebarCollapsed: boolean;
   mobileOpen: boolean;
+  isMobile: boolean | null;
   onMenuToggle: () => void;
 };
 
-export default function AppHeader({ sidebarCollapsed, mobileOpen, onMenuToggle }: AppHeaderProps) {
-  const expanded = mobileOpen || !sidebarCollapsed;
+export default function AppHeader({ sidebarCollapsed, mobileOpen, isMobile, onMenuToggle }: AppHeaderProps) {
+  const expanded = isMobile === null ? false : isMobile ? mobileOpen : !sidebarCollapsed;
   const pathname = usePathname();
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);

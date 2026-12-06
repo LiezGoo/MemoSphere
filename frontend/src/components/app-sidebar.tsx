@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  BookOpen, FolderOpen, HeartHandshake, LayoutDashboard, Orbit,
+  BookOpen, FolderOpen, HeartHandshake, LayoutDashboard, Orbit, X,
   PenLine, ShieldCheck, UsersRound,
 } from 'lucide-react';
 import { usePathname } from 'next/navigation';
@@ -69,7 +69,11 @@ export default function AppSidebar({ collapsed, open, onClose }: AppSidebarProps
   const active = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
-    <nav id="app-sidebar" className={`app-sidebar ${collapsed ? 'is-collapsed' : ''} ${open ? 'is-open' : ''}`} aria-label="Main">
+    <nav id="app-sidebar" className={`app-sidebar ${collapsed ? 'is-collapsed' : ''} ${open ? 'is-open' : ''}`} aria-label="Main" aria-hidden={open ? undefined : true} inert={open ? undefined : true}>
+      <div className="app-sidebar-mobile-header">
+        <strong>Navigation</strong>
+        <button className="app-sidebar-mobile-close" type="button" aria-label="Close navigation" onClick={onClose}><X size={20} /></button>
+      </div>
       <div className="app-sidebar-scroll">
         {sections.map((section) => (
           <section className="app-sidebar-section" key={section.label} aria-label={section.label}>

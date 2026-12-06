@@ -86,7 +86,7 @@ export default function AppLayout({ children }: AppLayoutProps) {
 
   return (
     <div className={`app-layout ${collapsed ? 'sidebar-collapsed' : ''} ${mobileOpen ? 'sidebar-open' : ''}`} onClick={preservePlayerNavigation}>
-      <AppHeader sidebarCollapsed={collapsed} mobileOpen={mobileOpen} onMenuToggle={toggleMenu} />
+      <AppHeader sidebarCollapsed={collapsed} mobileOpen={mobileOpen} isMobile={mobile} onMenuToggle={toggleMenu} />
       <div className="app-layout-body">
         <AppSidebar collapsed={mobile ? false : collapsed} open={mobile === null ? false : mobileOpen || !mobile} onClose={closeMobileMenu} />
         {mobileOpen && <button className="app-sidebar-backdrop" type="button" aria-label="Close navigation" onClick={closeMobileMenu} />}
