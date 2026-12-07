@@ -4,6 +4,7 @@ import '../styles/futuristic.css';
 import '../styles/files.css';
 import '../styles/beneficiary-portal.css';
 import '../styles/trusted-access.css';
+import '../styles/loading-states.css';
 
 export const metadata: Metadata = {
   title: 'MemoSphere | A quiet place for what matters',

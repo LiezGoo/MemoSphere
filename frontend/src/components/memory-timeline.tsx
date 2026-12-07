@@ -7,6 +7,7 @@ import { ApiError, diaryService } from '@/services/api';
 import type { ApiDiaryEntry } from '@/types';
 import AuroraAtmosphere from '@/components/aurora-atmosphere';
 import Modal from '@/components/modal';
+import { MemoSphereLoader } from '@/components/loading-states';
 
 type Emotion = 'JOY' | 'SADNESS' | 'ANGER' | 'FEAR' | 'DISGUST' | 'ANXIETY';
 
@@ -289,14 +290,14 @@ export default function MemoryTimeline() {
           </div>
         </div>
 
-        <aside className="memory-statistics" aria-label="Emotion summary">
+        {loading ? <aside className="memory-statistics memory-statistics-skeleton" aria-hidden="true">{Array.from({ length: 8 }, (_, index) => <div key={index}><i /><b /></div>)}</aside> : <aside className="memory-statistics" aria-label="Emotion summary">
           <div className="memory-stat-total"><span><Sparkles size={16} /> Total memories</span><strong>{dateFiltered.length}</strong></div>
           {emotions.map((emotion) => <div key={emotion.value} className={counts[emotion.value] ? '' : 'is-zero'} style={{ '--emotion-color': emotion.color } as CSSProperties}><span><EmotionIcon emotion={emotion.value} /> {emotion.label}</span><strong>{counts[emotion.value]}</strong></div>)}
           <div className="memory-stat-frequent"><span>Most frequent</span>{mostFrequent.length ? <strong>{mostFrequent.map((emotion) => <span key={emotion.value}><EmotionIcon emotion={emotion.value} size={16} />{emotion.label}</span>)}</strong> : <strong>—</strong>}</div>
-        </aside>
+        </aside>}
         {classificationLoading && <p className="memory-classifying" role="status">Classifying unprocessed memories…</p>}
 
-        {loading ? <div className="memory-loading" role="status"><span className="memory-skeleton-orbs"><i/><i/><i/><i/><i/></span><span>Gathering memories…</span></div> : error ? <div className="memory-error" role="alert"><CircleHelp size={22}/><p>{error}</p><button type="button" className="memory-retry" onClick={() => void load()}>Retry</button></div> : visible.length === 0 ? (
+        {loading ? <div className="memory-loading" aria-busy="true"><MemoSphereLoader message="Connecting your moments..." size="small" /></div> : error ? <div className="memory-error" role="alert"><CircleHelp size={22}/><p>{error}</p><button type="button" className="memory-retry" onClick={() => void load()}>Retry</button></div> : visible.length === 0 ? (
           entries.length === 0 ? <div className="memory-empty memory-empty-first"><span className="empty-universe-orb"><Sparkles size={24}/></span><h2>Your memory universe is waiting.</h2><p>Write your first entry to see it glow.</p><Link href="/my-diary" className="button button-primary">Write a diary entry <ChevronRight size={16}/></Link></div> : <div className="memory-empty"><Sparkles size={26} /><h2>No memories in this view</h2><p>Try another emotion, search, or time range.</p></div>
         ) : (
           <div ref={timelineRef} className="memory-canvas" style={{ '--memory-width': `${timelineWidth}px` } as CSSProperties} onPointerDown={(event) => { beginTimelineDrag(event); if (event.pointerType === 'mouse') event.currentTarget.style.cursor = 'grabbing'; }} onPointerMove={moveTimelineDrag} onPointerUp={stopTimelineDrag} onPointerCancel={stopTimelineDrag} onClickCapture={suppressDragClick}>

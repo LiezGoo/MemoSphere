@@ -1,10 +1,11 @@
 ﻿'use client';
 
-import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { ApiError, profileService, type Profile } from '@/services/api';
 import { useAuth } from '@/components/auth-provider';
 import { Camera, Check, RotateCcw, UserRound } from 'lucide-react';
 import ConfirmDialog from '@/components/confirm-dialog';
+import { PageLoadingState } from '@/components/loading-states';
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:4000';
 
@@ -27,12 +28,17 @@ export default function ProfileSettings() {
   const [error, setError] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  useEffect(() => {
-    profileService.get().then((value) => {
+  const loadProfile = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const value = await profileService.get();
       setProfile(value); setDisplayName(value.fullName); setBio(value.bio ?? ''); setTimezone(value.timezone);
       setPreferences(value.notificationPreferences);
-    }).catch((reason) => setError(reason instanceof ApiError ? reason.message : 'Unable to load your profile.')).finally(() => setLoading(false));
+    } catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to load your profile.'); }
+    finally { setLoading(false); }
   }, []);
+  useEffect(() => { void loadProfile(); }, [loadProfile]);
   useEffect(() => () => { if (avatarPreview.startsWith('blob:')) URL.revokeObjectURL(avatarPreview); }, [avatarPreview]);
 
   const isDirty = Boolean(profile && (displayName !== profile.fullName || bio !== (profile.bio ?? '') || timezone !== profile.timezone || JSON.stringify(preferences) !== JSON.stringify(profile.notificationPreferences) || Boolean(avatarFile)));
@@ -99,8 +105,8 @@ export default function ProfileSettings() {
     catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to delete this account.'); setSaving(false); }
   };
 
-  if (loading) return <div className="panel loading-state">Loading profile settings...</div>;
-  if (!profile) return <div className="panel error-state"><h2>Profile unavailable</h2><p>{error}</p></div>;
+  if (loading) return <PageLoadingState message="Preparing your profile..." variant="section" />;
+  if (!profile) return <div className="panel error-state"><h2>Profile unavailable</h2><p>{error}</p><button className="button button-secondary" type="button" onClick={() => void loadProfile()}>Retry</button></div>;
   const preferenceLabels: [keyof Profile['notificationPreferences'], string, string][] = [
     ['countdown', 'Countdown reflections', 'Configuration and milestone reminders for your personal countdown.'],
     ['reminder', 'Diary reminders', 'A gentle daily prompt to capture a thought.'],
