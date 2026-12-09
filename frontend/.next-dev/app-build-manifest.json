@@ -26,40 +26,15 @@
       "static/chunks/main-app.js",
       "static/chunks/app/(dashboard)/dashboard/page.js"
     ],
-    "/(dashboard)/my-diary/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/my-diary/page.js"
-    ],
-    "/(dashboard)/memory-timeline/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/memory-timeline/page.js"
-    ],
-    "/(dashboard)/writing-modes/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/writing-modes/page.js"
-    ],
     "/(dashboard)/files/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/(dashboard)/files/page.js"
     ],
-    "/(dashboard)/beneficiaries/page": [
+    "/(dashboard)/my-diary/page": [
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/beneficiaries/page.js"
-    ],
-    "/(dashboard)/legacy-policy/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/legacy-policy/page.js"
-    ],
-    "/(dashboard)/letter-of-wishes/page": [
-      "static/chunks/webpack.js",
-      "static/chunks/main-app.js",
-      "static/chunks/app/(dashboard)/letter-of-wishes/page.js"
+      "static/chunks/app/(dashboard)/my-diary/page.js"
     ]
   }
 }

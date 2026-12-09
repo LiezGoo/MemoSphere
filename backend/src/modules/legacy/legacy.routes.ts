@@ -14,6 +14,7 @@ import { environment } from '../../config/environment.js';
 import { createOutboxEmailToken } from './email-token.js';
 import type { AuthService } from '../auth/auth.types.js';
 import { legacyEntryScopeWhere } from './legacy-access.js';
+import { changeBeneficiaryAccessStatus } from '../beneficiary/beneficiary-access.service.js';
 
 const idSchema = z.string().min(1).max(191);
 const clean = (value: string) => value.replace(/<[^>]*>/g, '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -231,8 +232,25 @@ export function createLegacyRouter(authService: AuthService) {
       const existing = await prisma.beneficiary.findFirst({ where: { id: req.params.id, ownerId: owner.id } });
       if (!existing) throw new ResourceNotFound('Beneficiary not found.');
       if (body.email !== undefined && body.email !== existing.email) throw new ConflictError('A beneficiary email cannot be changed because it identifies the invitation and any associated access policies. Remove and invite the correct address instead.');
-      const beneficiary = await prisma.beneficiary.update({ where: { id: existing.id }, data: { ...body, ...(body.status === 'REVOKED' ? { invitationTokenHash: null, legacyPolicies: { updateMany: { where: { status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } }, data: { status: 'REVOKED', activeScopeKey: null, releaseReadyAt: null, releaseRequestedAt: null } } } } : {}) }, select: { id: true, fullName: true, email: true, relationship: true, status: true, verifiedAt: true, createdAt: true, invitationExpiresAt: true } });
-      await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_UPDATED', req, { beneficiaryId: beneficiary.id });
+      if (existing.status === 'REMOVED' && body.status && body.status !== 'REVOKED') {
+        throw new ConflictError('A removed beneficiary cannot be reactivated.');
+      }
+      const { status, ...changes } = body;
+      const beneficiary = status === 'REVOKED'
+        ? await changeBeneficiaryAccessStatus({
+          ownerId: owner.id,
+          beneficiaryId: existing.id,
+          actorUserId: req.authenticatedUserId,
+          ip: req.ip,
+          status,
+          changes,
+        })
+        : await prisma.beneficiary.update({
+          where: { id: existing.id },
+          data: { ...changes, ...(status ? { status } : {}) },
+          select: { id: true, fullName: true, email: true, relationship: true, status: true, verifiedAt: true, createdAt: true, invitationExpiresAt: true },
+        });
+      if (status !== 'REVOKED') await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_UPDATED', req, { beneficiaryId: beneficiary.id });
       res.json({ success: true, data: { beneficiary: { ...beneficiary, invitationSentAt: null, legacyPolicies: [] } } });
     } catch (e) { next(e); }
   });
@@ -240,13 +258,13 @@ export function createLegacyRouter(authService: AuthService) {
     try {
       noBody(req.body);
       const owner = await getOwnerForUser(req.authenticatedUserId!);
-      const beneficiary = await prisma.beneficiary.findFirst({ where: { id: req.params.id, ownerId: owner.id } });
-      if (!beneficiary) throw new ResourceNotFound('Beneficiary not found.');
-      await prisma.$transaction([
-        prisma.legacyPolicy.updateMany({ where: { ownerId: owner.id, beneficiaryId: beneficiary.id, status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } }, data: { status: 'REVOKED', activeScopeKey: null, releaseReadyAt: null, releaseRequestedAt: null } }),
-        prisma.beneficiary.update({ where: { id: beneficiary.id }, data: { status: 'REVOKED', invitationTokenHash: null } }),
-      ]);
-      await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_REVOKED', req, { beneficiaryId: beneficiary.id });
+      await changeBeneficiaryAccessStatus({
+        ownerId: owner.id,
+        beneficiaryId: req.params.id,
+        actorUserId: req.authenticatedUserId,
+        ip: req.ip,
+        status: 'REMOVED',
+      });
       res.status(204).send();
     } catch (e) { next(e); }
   });

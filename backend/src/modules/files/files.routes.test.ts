@@ -5,12 +5,24 @@ const db = vi.hoisted(() => ({
   ownerFindUnique: vi.fn(), fileFindMany: vi.fn(), fileCreate: vi.fn(), fileUpdateMany: vi.fn(), fileFindFirst: vi.fn(), fileDeleteMany: vi.fn(),
   playlistFindMany: vi.fn(), playlistCount: vi.fn(), playlistCreate: vi.fn(), playlistUpdateMany: vi.fn(), playlistFindFirst: vi.fn(), playlistDeleteMany: vi.fn(), queryRaw: vi.fn(),
 }));
+const drive = vi.hoisted(() => ({
+  status: vi.fn(), authorizationUrl: vi.fn(), disconnect: vi.fn(), consumeState: vi.fn(), completeAuthorization: vi.fn(),
+  googleDriveRequest: vi.fn(),
+}));
 vi.mock('../../config/prisma.js', () => ({ prisma: {
   owner: { findUnique: db.ownerFindUnique },
   userFile: { findMany: db.fileFindMany, create: db.fileCreate, updateMany: db.fileUpdateMany, findFirst: db.fileFindFirst, deleteMany: db.fileDeleteMany },
   userPlaylist: { findMany: db.playlistFindMany, count: db.playlistCount, create: db.playlistCreate, updateMany: db.playlistUpdateMany, findFirst: db.playlistFindFirst, deleteMany: db.playlistDeleteMany },
   $transaction: (callback: (transaction: unknown) => unknown) => callback({ $queryRaw: db.queryRaw, userPlaylist: { findFirst: db.playlistFindFirst, count: db.playlistCount, create: db.playlistCreate } }),
 } }));
+vi.mock('./google-drive.service.js', () => ({
+  getGoogleDriveStatus: drive.status,
+  createGoogleDriveAuthorizationUrl: drive.authorizationUrl,
+  disconnectGoogleDrive: drive.disconnect,
+  consumeGoogleDriveAuthorizationState: drive.consumeState,
+  completeGoogleDriveAuthorization: drive.completeAuthorization,
+  googleDriveRequest: drive.googleDriveRequest,
+}));
 
 import { createApp } from '../../app.js';
 import type { AuthService, SafeUser } from '../auth/auth.types.js';
@@ -27,6 +39,11 @@ const app = () => createApp(authService);
 
 beforeEach(() => {
   vi.clearAllMocks();
+  drive.status.mockResolvedValue({ configured: true, state: 'not_connected', email: null });
+  drive.authorizationUrl.mockResolvedValue('https://accounts.google.com/o/oauth2/v2/auth?state=state-a');
+  drive.disconnect.mockResolvedValue({ providerRevoked: true });
+  drive.consumeState.mockResolvedValue(true);
+  drive.completeAuthorization.mockResolvedValue(undefined);
   db.ownerFindUnique.mockImplementation(({ where }: { where: { userId: string } }) => Promise.resolve({ id: where.userId === 'user-a' ? 'owner-a' : 'owner-b' }));
   db.playlistFindFirst.mockResolvedValue(null);
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
@@ -34,11 +51,89 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('file and playlist ownership', () => {
+  it('reports the configured Drive status only for the authenticated user', async () => {
+    const response = await request(app()).get('/api/files/google/status').set('Cookie', 'alaala_session=session-b').expect(200);
+    expect(response.body.data).toEqual({ configured: true, state: 'not_connected', email: null });
+    expect(drive.status).toHaveBeenCalledWith('user-b');
+    await request(app()).get('/api/files/google/status').expect(401);
+  });
+
+  it('starts OAuth through the backend and completes the callback for the authenticated session', async () => {
+    await request(app()).post('/api/files/google/callback').send({ state: 'state-a', code: 'auth-code' }).expect(401);
+    const connect = await request(app()).post('/api/files/google/connect').set('Cookie', 'alaala_session=session-a').send({}).expect(200);
+    expect(connect.body.data.authorizationUrl).toContain('accounts.google.com');
+    expect(drive.authorizationUrl).toHaveBeenCalledWith('user-a');
+    const callback = await request(app()).post('/api/files/google/callback').set('Cookie', 'alaala_session=session-a').send({ state: 'this-is-a-valid-google-oauth-state-with-more-than-thirty-two-characters', code: 'auth-code' }).expect(200);
+    expect(callback.body.data.result).toBe('connected');
+    expect(drive.completeAuthorization).toHaveBeenCalledWith('user-a', 'this-is-a-valid-google-oauth-state-with-more-than-thirty-two-characters', 'auth-code');
+  });
+
+  it('validates OAuth state when authorization is declined', async () => {
+    const response = await request(app()).post('/api/files/google/callback').set('Cookie', 'alaala_session=session-a').send({ state: 'this-is-a-valid-google-oauth-state-with-more-than-thirty-two-characters', error: 'access_denied' }).expect(200);
+    expect(response.body.data.result).toBe('denied');
+    expect(drive.consumeState).toHaveBeenCalledWith('user-a', 'this-is-a-valid-google-oauth-state-with-more-than-thirty-two-characters');
+  });
+
+  it('disconnects the authenticated owner’s Drive connection', async () => {
+    const response = await request(app()).delete('/api/files/google/connection').set('Cookie', 'alaala_session=session-b').expect(200);
+    expect(response.body.data).toMatchObject({ disconnected: true, warning: null });
+    expect(drive.disconnect).toHaveBeenCalledWith('user-b');
+  });
+
   it('uses the signed-in owner when creating file metadata', async () => {
     db.fileCreate.mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: 'file-a', ...data, size: BigInt(data.size as number), createdAt: new Date() }));
     const response = await request(app()).post('/api/files').set('Cookie', 'alaala_session=session-a').send({ driveFileId: 'drive_file-123456', name: 'notes.txt', mime: 'text/plain', size: 32, category: 'document' }).expect(201);
     expect(response.body.data.file.size).toBe('32');
     expect(db.fileCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ ownerId: 'owner-a', driveFileId: 'drive_file-123456' }) }));
+  });
+
+  it('uploads supported files to the connected owner’s Drive and saves categorized metadata', async () => {
+    let folderNumber = 0;
+    drive.googleDriveRequest.mockImplementation(async (_userId: string, path: string) => {
+      if (path.startsWith('/files?q=')) return new Response(JSON.stringify({ files: [] }), { status: 200 });
+      if (path === '/files?fields=id') return new Response(JSON.stringify({ id: `folder-${++folderNumber}-123456` }), { status: 200 });
+      if (path.startsWith('/files?uploadType=multipart')) return new Response(JSON.stringify({ id: 'drive_file-123456' }), { status: 200 });
+      throw new Error(`Unexpected Drive request: ${path}`);
+    });
+    db.fileCreate.mockImplementation(({ data }: { data: Record<string, unknown> }) => Promise.resolve({ id: 'file-uploaded', ...data, size: BigInt(data.size as number), createdAt: new Date() }));
+    const response = await request(app())
+      .post('/api/files/google/files')
+      .set('Cookie', 'alaala_session=session-a')
+      .field('category', 'document')
+      .attach('file', Buffer.from('memo'), { filename: 'memo.txt', contentType: 'text/plain' })
+      .expect(201);
+    expect(response.body.data.file).toMatchObject({ id: 'file-uploaded', driveFileId: 'drive_file-123456', name: 'memo.txt', mime: 'text/plain', category: 'document' });
+    expect(db.fileCreate).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ ownerId: 'owner-a', category: 'document' }) }));
+    expect(drive.googleDriveRequest).toHaveBeenCalledWith('user-a', expect.stringContaining('uploadType=multipart'), expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('previews and opens only files owned by the authenticated MemoSphere account', async () => {
+    db.fileFindFirst.mockResolvedValue({ id: 'file-a', ownerId: 'owner-a', driveFileId: 'drive_file-123456', name: 'memo.pdf', mime: 'application/pdf', size: BigInt(8), category: 'document', createdAt: new Date() });
+    drive.googleDriveRequest.mockImplementation(async (_userId: string, path: string) => {
+      if (path.includes('alt=media')) return new Response(Buffer.from('pdf data'), { status: 200 });
+      return new Response(JSON.stringify({ webViewLink: 'https://drive.google.com/file/d/drive_file-123456/view' }), { status: 200 });
+    });
+    const preview = await request(app()).get('/api/files/google/files/file-a/content').set('Cookie', 'alaala_session=session-a').expect(200);
+    expect(preview.headers['content-type']).toContain('application/pdf');
+    expect(preview.headers['cache-control']).toBe('private, no-store');
+    expect(preview.body.toString()).toBe('pdf data');
+    const link = await request(app()).get('/api/files/google/files/file-a/link').set('Cookie', 'alaala_session=session-a').expect(200);
+    expect(link.body.data.url).toContain('drive.google.com');
+    expect(db.fileFindFirst).toHaveBeenCalledWith({ where: { id: 'file-a', ownerId: 'owner-a' } });
+    expect(drive.googleDriveRequest).toHaveBeenCalledWith('user-a', '/files/drive_file-123456?alt=media');
+  });
+
+  it('renames and trashes files in the connected owner’s Drive before updating saved metadata', async () => {
+    const file = { id: 'file-a', ownerId: 'owner-a', driveFileId: 'drive_file-123456', name: 'memo.txt', mime: 'text/plain', size: BigInt(8), category: 'document', createdAt: new Date() };
+    db.fileFindFirst.mockResolvedValue(file);
+    db.fileUpdateMany.mockResolvedValue({ count: 1 });
+    db.fileDeleteMany.mockResolvedValue({ count: 1 });
+    drive.googleDriveRequest.mockResolvedValue(new Response(null, { status: 204 }));
+    await request(app()).patch('/api/files/file-a').set('Cookie', 'alaala_session=session-a').send({ name: 'renamed.txt' }).expect(200);
+    await request(app()).delete('/api/files/file-a').set('Cookie', 'alaala_session=session-a').expect(204);
+    expect(drive.googleDriveRequest).toHaveBeenCalledWith('user-a', '/files/drive_file-123456', expect.objectContaining({ method: 'PATCH' }));
+    expect(db.fileUpdateMany).toHaveBeenCalledWith({ where: { id: 'file-a', ownerId: 'owner-a' }, data: { name: 'renamed.txt' } });
+    expect(db.fileDeleteMany).toHaveBeenCalledWith({ where: { id: 'file-a', ownerId: 'owner-a' } });
   });
 
   it('scopes file reads, updates, and deletes to the authenticated owner', async () => {
@@ -49,7 +144,7 @@ describe('file and playlist ownership', () => {
     await request(app()).patch('/api/files/private-file-a').set('Cookie', 'alaala_session=session-b').send({ name: 'changed.pdf' }).expect(404);
     await request(app()).delete('/api/files/private-file-a').set('Cookie', 'alaala_session=session-b').expect(404);
     expect(db.fileFindMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: 'owner-b' } }));
-    expect(db.fileUpdateMany).toHaveBeenCalledWith({ where: { id: 'private-file-a', ownerId: 'owner-b' }, data: { name: 'changed.pdf' } });
+    expect(db.fileFindFirst).toHaveBeenCalledWith({ where: { id: 'private-file-a', ownerId: 'owner-b' } });
     expect(db.fileDeleteMany).toHaveBeenCalledWith({ where: { id: 'private-file-a', ownerId: 'owner-b' } });
   });
 

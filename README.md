@@ -10,7 +10,7 @@ MemoSphere is a personal diary application with writing assistance, voice transc
 - AI diary conversations with diary-entry citations, plus Gemini-backed writing assistance and emotion classification.
 - Photo uploads through signed Cloudinary requests; audio transcription through Groq.
 - Owner-managed beneficiaries, legacy policies, release and cooling-off workflows, audit records, and Letters of Wishes.
-- Saved files via Google Drive metadata and YouTube playlists/video references.
+- Per-user Google Drive OAuth, encrypted token storage, and YouTube playlists/video references.
 
 Feature availability depends on optional provider configuration. Face login additionally requires browser camera access and server key configuration.
 
@@ -36,7 +36,7 @@ flowchart LR
   API --> Groq[Groq transcription API]
   API --> Cloudinary[Cloudinary]
   API --> Mail[Resend or Brevo]
-  Browser --> Google[Google Drive OAuth]
+  API --> Google[Google Drive OAuth and Drive API]
   Browser --> YouTube[YouTube embeds]
   Actions[GitHub Actions schedule] -->|POST /api/internal/jobs/run| API
 ```
@@ -130,9 +130,11 @@ Run each command in a separate terminal. Frontend defaults to Next.js port 3000;
 | `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | Backend | Brevo configuration; sender name defaults to MemoSphere. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Backend | Required for SMTP; use an app password for Gmail. Hosted platforms may block outbound SMTP ports; use an HTTP API provider there. |
 | `CRON_SECRET` | Backend / GitHub Actions | Optional secret used to authorize the internal job endpoint; workflow expects repository secret. |
-| `NEXT_PUBLIC_API_BASE_URL` | Frontend | Optional API base URL; development fallback is `http://localhost:4000`. |
-| `BACKEND_URL` | Frontend server | Optional backend origin used by Next middleware proxy. |
-| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | Frontend | Optional Google OAuth web client ID used by the files page. |
+| `NEXT_PUBLIC_API_BASE_URL` | Frontend | Public backend origin for direct media URLs; use `http://localhost:4000` only for local development. |
+| `BACKEND_URL` | Frontend server | Backend origin used by Next rewrites and middleware; takes precedence over `NEXT_PUBLIC_API_BASE_URL`. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Backend | Google OAuth web application credentials. Keep the secret on the backend only. |
+| `GOOGLE_OAUTH_REDIRECT_URI` | Backend | Exact OAuth callback page; locally defaults to `http://localhost:3000/google-drive/callback`, required in production. |
+| `GOOGLE_TOKEN_ENCRYPTION_KEY` | Backend | Stable secret with at least 32 random characters used to encrypt stored Drive tokens. Changing it makes existing connections unreadable; users must reconnect. |
 
 Legacy `AI_PROVIDER_API_KEY`, `AI_MODEL_ID`, and `AI_TRANSCRIPTION_*` entries in earlier examples are not read by active request paths; use Gemini and Groq variables above. No credentials belong in this README.
 
@@ -141,10 +143,28 @@ Legacy `AI_PROVIDER_API_KEY`, `AI_MODEL_ID`, and `AI_TRANSCRIPTION_*` entries in
 - **Gemini:** powers writing modes, emotion classification, and AI chat when `GEMINI_API_KEY` is configured.
 - **Groq:** provides audio transcription when `GROQ_API_KEY` is configured.
 - **Cloudinary:** photo uploads require all three Cloudinary settings. Backend code accepts authenticated JPG/JPEG, PNG, and WebP images up to 5 MB, with up to five selected per signature request.
-- **Google Drive:** configure `NEXT_PUBLIC_GOOGLE_CLIENT_ID` in `frontend/.env.local`; OAuth configuration and allowed origins must be set in the provider console (exact project setup TODO: confirm).
+- **Google Drive:** configure backend OAuth credentials, callback URI, and token encryption key. The frontend does not need a Drive client ID or secret; the backend performs OAuth and Drive API requests.
 - **YouTube:** playlists and video references are stored by the app and embedded by the browser; no YouTube API key is referenced in active source.
 - **Email:** set the provider and sender credentials, then set `MAIL_MODE=send` to enable delivery. With defaults, mail stays in log mode. No third-party delivery quota is asserted here.
 - **Scheduled jobs:** `.github/workflows/run-jobs.yml` runs every 15 minutes and can be manually dispatched. Configure GitHub Actions secrets `CRON_SECRET` and `BACKEND_URL` to call the API.
+
+### Google Drive deployment checklist
+
+Configure these values on **Render** (never put the client secret or token key in Vercel):
+
+| Render variable | Production value |
+| --- | --- |
+| `GOOGLE_CLIENT_ID` | OAuth 2.0 web application client ID from Google Cloud |
+| `GOOGLE_CLIENT_SECRET` | Secret paired with that client ID |
+| `GOOGLE_OAUTH_REDIRECT_URI` | `https://memo-sphere-omega.vercel.app/google-drive/callback` |
+| `GOOGLE_TOKEN_ENCRYPTION_KEY` | A randomly generated secret with at least 32 characters |
+| `FRONTEND_URL` | `https://memo-sphere-omega.vercel.app` |
+
+On **Vercel**, set the server-side `BACKEND_URL` to `https://memosphere.onrender.com` so Next.js proxies same-origin `/api/*` requests and forwards the authenticated MemoSphere session cookie. If `NEXT_PUBLIC_API_BASE_URL` is set, set it to that same production backend origin (never localhost); the server-side `BACKEND_URL` takes precedence for rewrites and middleware. The Drive flow needs no frontend Google client ID; `NEXT_PUBLIC_GOOGLE_CLIENT_ID` remains relevant only to the separate optional trusted-beneficiary sign-in flow. Do not set OAuth secrets as `NEXT_PUBLIC_*`.
+
+In **Google Cloud Console**, use a Web application OAuth client. Add `https://memo-sphere-omega.vercel.app` as an authorized JavaScript origin and add the exact production callback above as an authorized redirect URI. For localhost development, add `http://localhost:3000` as an origin and `http://localhost:3000/google-drive/callback` as a redirect URI. If optional trusted-beneficiary Google sign-in is enabled, preserve its existing frontend-origin redirect URI too. Enable the Google Drive API and configure/publish the OAuth consent screen; the app requests only `drive.file` plus `openid email`. If the consent screen remains in Testing, add each intended Google account as a test user.
+
+Apply the pending `google_drive_connections` and `google_drive_oauth_states` migration to the deployed database using the normal reviewed Prisma migration workflow before releasing the backend. The backend reports Drive as unconfigured until all required Render values are present.
 
 ## Scripts
 
@@ -210,7 +230,7 @@ No Vercel, Render, container, or hosting deployment configuration is present in 
 | Transcription or Gemini feature unavailable | Configure the corresponding provider key. Other pages can run without optional AI keys. |
 | Email is not sent | Default `MAIL_MODE=log` disables delivery. Check `MAIL_PROVIDER`, sender variables, and provider credentials before enabling `send`. |
 | Database schema missing | Review pending migrations, then apply reviewed migrations with `prisma migrate deploy`; startup only logs missing tables. |
-| Drive integration unavailable | Configure `NEXT_PUBLIC_GOOGLE_CLIENT_ID` and its OAuth origin in the Google provider console. |
+| Drive integration unavailable | Check the backend Drive configuration variables and exact OAuth redirect URI in Google Cloud Console. |
 
 ## Team members
 

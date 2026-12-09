@@ -17,20 +17,22 @@ export function sanitizeDriveFileName(value: string) {
   return value.normalize('NFKC').replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '_').replace(/\s+/g, ' ').replace(/^\.+/, '').trim().slice(0, 255);
 }
 
-const fileMetadata = z.object({
-  driveFileId: z.string().trim().regex(/^[A-Za-z0-9_-]{8,200}$/),
+const fileDetails = {
   name: z.string().transform(sanitizeDriveFileName).pipe(z.string().min(1).max(255)),
   mime: z.string().trim().toLowerCase().max(150),
   size: z.coerce.number().int().positive().max(MAX_DRIVE_FILE_SIZE),
   category: z.enum(['photo', 'document', 'credential']),
-}).strict().superRefine((file, context) => {
+};
+
+function validateFileDetails(file: z.infer<z.ZodObject<typeof fileDetails>>, context: z.RefinementCtx) {
   if (blockedExtensions.test(file.name)) context.addIssue({ code: 'custom', path: ['name'], message: 'Executable and script files are not allowed.' });
   if (file.category === 'photo' ? !photoMimes.has(file.mime) : !documentMimes.has(file.mime)) {
     context.addIssue({ code: 'custom', path: ['mime'], message: 'This file type is not allowed for the selected category.' });
   }
-});
+}
 
-export const fileCreateSchema = fileMetadata;
+export const driveUploadSchema = z.object(fileDetails).strict().superRefine(validateFileDetails);
+export const fileCreateSchema = z.object({ ...fileDetails, driveFileId: z.string().trim().regex(/^[A-Za-z0-9_-]{8,200}$/) }).strict().superRefine(validateFileDetails);
 export const fileUpdateSchema = z.object({ name: z.string().transform(sanitizeDriveFileName).pipe(z.string().min(1).max(255)) }).strict();
 
 export type ParsedYouTubeLink = { kind: 'playlist' | 'video'; youtubePlaylistId: string | null; youtubeVideoId: string | null; startSeconds: number | null };

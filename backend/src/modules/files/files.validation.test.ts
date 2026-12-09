@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { extractYouTubePlaylistId, fileCreateSchema, parseYouTubeLink, playlistCreateSchema } from './files.validation.js';
+import { driveUploadSchema, extractYouTubePlaylistId, fileCreateSchema, parseYouTubeLink, playlistCreateSchema } from './files.validation.js';
 
 describe('files metadata validation', () => {
+  it('applies the existing category, type, and size restrictions to Drive uploads', () => {
+    expect(driveUploadSchema.safeParse({ name: 'portrait.png', mime: 'image/png', size: 25 * 1024 * 1024, category: 'photo' }).success).toBe(true);
+    expect(driveUploadSchema.safeParse({ name: 'script.js', mime: 'text/plain', size: 32, category: 'document' }).success).toBe(false);
+    expect(driveUploadSchema.safeParse({ name: 'photo.png', mime: 'image/png', size: 32, category: 'document' }).success).toBe(false);
+    expect(driveUploadSchema.safeParse({ name: 'too-large.pdf', mime: 'application/pdf', size: 25 * 1024 * 1024 + 1, category: 'document' }).success).toBe(false);
+  });
+
   it('accepts allowed files and sanitizes their names', () => {
     const result = fileCreateSchema.safeParse({ driveFileId: 'drive_file-123456', name: '../passport:scan.pdf', mime: 'application/pdf', size: 2048, category: 'credential' });
     expect(result.success).toBe(true);

@@ -8,6 +8,7 @@ const db = vi.hoisted(() => ({
   beneficiaryFindMany: vi.fn(), beneficiaryFindFirst: vi.fn(), beneficiaryCreate: vi.fn(), beneficiaryUpdate: vi.fn(), entryCount: vi.fn(), entryFindMany: vi.fn(), entryFindFirst: vi.fn(),
   userFindUnique: vi.fn(), userFindFirst: vi.fn(), emailIdentityQuery: vi.fn(), auditCreate: vi.fn(), tokenFindUnique: vi.fn(), tokenCreate: vi.fn(), tokenUpdateMany: vi.fn(), notificationCreate: vi.fn(),
   emailOutboxCreate: vi.fn(), emailOutboxUpdate: vi.fn(), emailOutboxFindMany: vi.fn(),
+  emailOutboxUpdateMany: vi.fn(), accessPolicyUpdateMany: vi.fn(), grantUpdateMany: vi.fn(),
 }));
 vi.mock('../../config/prisma.js', () => ({ prisma: {
   owner: { findUnique: db.ownerFindUnique },
@@ -19,7 +20,16 @@ vi.mock('../../config/prisma.js', () => ({ prisma: {
   legacyAuditLog: { create: db.auditCreate }, legacyReleaseToken: { findUnique: db.tokenFindUnique, create: db.tokenCreate, updateMany: db.tokenUpdateMany },
   emailOutbox: { create: db.emailOutboxCreate, update: db.emailOutboxUpdate, findMany: db.emailOutboxFindMany },
   notification: { create: db.notificationCreate },
-  $transaction: vi.fn(async (input: unknown) => typeof input === 'function' ? (input as (tx: object) => Promise<unknown>)({ legacyPolicy: { updateMany: db.policyUpdateMany }, legacyAuditLog: { create: db.auditCreate }, legacyReleaseToken: { updateMany: db.tokenUpdateMany } }) : Promise.all(input as Promise<unknown>[])),
+  $transaction: vi.fn(async (input: unknown) => typeof input === 'function' ? (input as (tx: object) => Promise<unknown>)({
+    beneficiary: { findFirst: db.beneficiaryFindFirst, findFirstOrThrow: db.beneficiaryFindFirst, update: db.beneficiaryUpdate },
+    legacyPolicy: { findMany: db.policyFindMany, findFirst: db.policyFindFirst, updateMany: db.policyUpdateMany, delete: db.policyDelete },
+    accessPolicy: { updateMany: db.accessPolicyUpdateMany },
+    grant: { updateMany: db.grantUpdateMany },
+    legacyAuditLog: { create: db.auditCreate },
+    accessAuditLog: { create: db.auditCreate },
+    legacyReleaseToken: { updateMany: db.tokenUpdateMany },
+    emailOutbox: { updateMany: db.emailOutboxUpdateMany },
+  }) : Promise.all(input as Promise<unknown>[])),
 } }));
 
 import { createLegacyRouter } from './legacy.routes.js';
@@ -44,7 +54,9 @@ beforeEach(() => {
   db.emailOutboxFindMany.mockResolvedValue([]);
   db.ownerFindUnique.mockImplementation(({ where }: { where: { userId: string } }) => Promise.resolve({ id: `owner-${where.userId.slice(-1)}`, userId: where.userId, displayName: where.userId }));
   db.policyFindMany.mockResolvedValue([]); db.policyFindFirst.mockResolvedValue(null); db.beneficiaryFindMany.mockResolvedValue([]); db.beneficiaryFindFirst.mockResolvedValue(null);
-  db.policyUpdateMany.mockResolvedValue({ count: 0 }); db.userFindUnique.mockResolvedValue({ notificationPreferences: {} }); db.userFindFirst.mockResolvedValue(null);
+  db.policyUpdateMany.mockResolvedValue({ count: 0 }); db.accessPolicyUpdateMany.mockResolvedValue({ count: 0 }); db.grantUpdateMany.mockResolvedValue({ count: 0 });
+  db.tokenUpdateMany.mockResolvedValue({ count: 0 }); db.emailOutboxUpdateMany.mockResolvedValue({ count: 0 }); db.beneficiaryUpdate.mockResolvedValue({ id: 'beneficiary-a', status: 'REMOVED' });
+  db.userFindUnique.mockResolvedValue({ notificationPreferences: {} }); db.userFindFirst.mockResolvedValue(null);
   db.emailIdentityQuery.mockResolvedValue([]);
   db.notificationCreate.mockResolvedValue({}); db.auditCreate.mockResolvedValue({});
   vi.spyOn(legacyMailer, 'sendBeneficiaryInvite').mockResolvedValue({ sent: true });
@@ -86,11 +98,15 @@ describe('legacy policy security boundary', () => {
     expect(db.beneficiaryUpdate).not.toHaveBeenCalled();
   });
 
-  it('revokes outstanding access on removal while preserving released policy history', async () => {
-    db.beneficiaryFindFirst.mockResolvedValue({ id: 'beneficiary-a', ownerId: 'owner-a' });
+  it('removes the beneficiary and revokes outstanding access while preserving history', async () => {
+    db.beneficiaryFindFirst.mockResolvedValue({ id: 'beneficiary-a', status: 'ACCEPTED' });
+    db.policyFindMany.mockResolvedValue([{ id: 'policy-a' }]);
     await request(app()).delete('/api/legacy/beneficiaries/beneficiary-a').set('Cookie', 'alaala_session=session-a').expect(204);
-    expect(db.policyUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: 'owner-a', beneficiaryId: 'beneficiary-a', status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } } }));
-    expect(db.beneficiaryUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'REVOKED', invitationTokenHash: null } }));
+    expect(db.beneficiaryUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { status: 'REMOVED', invitationTokenHash: null } }));
+    expect(db.policyUpdateMany).toHaveBeenCalledWith(expect.objectContaining({ where: { ownerId: 'owner-a', beneficiaryId: 'beneficiary-a', status: { in: ['DRAFT', 'ACTIVE', 'PAUSED', 'RELEASED'] } } }));
+    expect(db.accessPolicyUpdateMany).toHaveBeenCalled();
+    expect(db.grantUpdateMany).toHaveBeenCalled();
+    expect(db.tokenUpdateMany).toHaveBeenCalled();
     expect(db.auditCreate).toHaveBeenCalled();
   });
 

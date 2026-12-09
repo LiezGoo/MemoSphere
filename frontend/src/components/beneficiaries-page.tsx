@@ -7,7 +7,7 @@ import ConfirmDialog from '@/components/confirm-dialog';
 import Modal from '@/components/modal';
 import { SectionSkeleton } from '@/components/loading-states';
 
-type BeneficiaryStatusFilter = 'all' | 'pending' | 'accepted' | 'expired' | 'revoked';
+type BeneficiaryStatusFilter = 'active' | 'all' | 'pending' | 'accepted' | 'expired' | 'revoked';
 type SortMode = 'recent' | 'name-asc' | 'name-desc';
 type BeneficiaryFormValue = { fullName: string; email: string; relationship: string };
 
@@ -37,7 +37,7 @@ export default function BeneficiariesPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<BeneficiaryStatusFilter>('all');
+  const [filter, setFilter] = useState<BeneficiaryStatusFilter>('active');
   const [sort, setSort] = useState<SortMode>('recent');
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<LegacyBeneficiary | null>(null);
@@ -61,11 +61,12 @@ export default function BeneficiariesPage() {
 
   const counts = useMemo(() => {
     const mapped = records.map((person) => ({ person, status: statusOf(person, clock) }));
+    const active = mapped.filter(({ person }) => person.status !== 'REVOKED' && person.status !== 'REMOVED');
     return {
-      total: records.length,
+      total: active.length,
       pending: mapped.filter(({ status }) => status.filter === 'pending').length,
       accepted: mapped.filter(({ status }) => status.filter === 'accepted').length,
-      released: mapped.filter(({ person }) => person.status !== 'REVOKED' && person.legacyPolicies.some((policy) => policy.status === 'RELEASED' && Boolean(policy.releasedAt))).length,
+      released: active.filter(({ person }) => person.legacyPolicies.some((policy) => policy.status === 'RELEASED' && Boolean(policy.releasedAt))).length,
     };
   }, [clock, records]);
 
@@ -73,7 +74,9 @@ export default function BeneficiariesPage() {
     const needle = search.trim().toLocaleLowerCase();
     return records.filter((person) => {
       const matchesText = !needle || person.fullName.toLocaleLowerCase().includes(needle) || person.email.toLocaleLowerCase().includes(needle);
-      const matchesStatus = filter === 'all' || statusOf(person, clock).filter === filter;
+      const matchesStatus = filter === 'all'
+        || (filter === 'active' && person.status !== 'REVOKED' && person.status !== 'REMOVED')
+        || statusOf(person, clock).filter === filter;
       return matchesText && matchesStatus;
     }).sort((a, b) => sort === 'recent' ? Date.parse(b.createdAt) - Date.parse(a.createdAt) : sort === 'name-asc' ? a.fullName.localeCompare(b.fullName) : b.fullName.localeCompare(a.fullName));
   }, [clock, filter, records, search, sort]);
@@ -105,8 +108,9 @@ export default function BeneficiariesPage() {
     setToast(null);
     try {
       await legacyPolicyService.removeBeneficiary(removing.id);
+      setRecords((current) => current.filter((person) => person.id !== removing.id));
       setRemoving(null);
-      setToast({ kind: 'success', message: 'Beneficiary access was revoked and the record was retained for legacy history.' });
+      setToast({ kind: 'success', message: 'Beneficiary removed. Legacy policy history was retained and access was revoked.' });
       await load();
     } catch (reason) { setToast({ kind: 'error', message: reason instanceof ApiError ? reason.message : 'Beneficiary could not be removed.' }); }
     finally { setWorkingId(''); }
@@ -131,14 +135,14 @@ export default function BeneficiariesPage() {
     <header className="beneficiaries-heading"><div><p className="eyebrow">PEOPLE YOU TRUST</p><h1 id="beneficiaries-title">Beneficiaries</h1><p>Manage the trusted people who may receive access to your memories through your legacy preferences.</p></div><button className="button button-primary" type="button" onClick={() => { setToast(null); setFormOpen(true); }}><Plus size={17} /> Add Beneficiary</button></header>
     {toast && <p className={`beneficiaries-toast ${toast.kind}`} role={toast.kind === 'error' ? 'alert' : 'status'}>{toast.message}</p>}
     <div className="beneficiary-summary" aria-label="Beneficiary summary">
-      <SummaryCard label="Total beneficiaries" value={counts.total} icon={<UsersRound size={18} />} />
+      <SummaryCard label="Active beneficiaries" value={counts.total} icon={<UsersRound size={18} />} />
       <SummaryCard label="Invitations pending" value={counts.pending} icon={<Mail size={18} />} />
       <SummaryCard label="Accepted invitations" value={counts.accepted} icon={<ShieldCheck size={18} />} />
       <SummaryCard label="Access released" value={counts.released} icon={<Clock3 size={18} />} />
     </div>
     <div className="beneficiary-toolbar">
       <label className="beneficiary-search"><Search size={17} aria-hidden="true" /><span className="sr-only">Search beneficiaries by name or email</span><input type="search" placeholder="Search by name or email" value={search} onChange={(event) => setSearch(event.target.value)} /></label>
-      <label className="beneficiary-select"><span className="sr-only">Filter beneficiaries by invitation status</span><select value={filter} onChange={(event) => setFilter(event.target.value as BeneficiaryStatusFilter)}><option value="all">All statuses</option><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label>
+      <label className="beneficiary-select"><span className="sr-only">Filter beneficiaries by invitation status</span><select value={filter} onChange={(event) => setFilter(event.target.value as BeneficiaryStatusFilter)}><option value="active">Active beneficiaries</option><option value="all">All statuses</option><option value="pending">Pending</option><option value="accepted">Accepted</option><option value="expired">Expired</option><option value="revoked">Revoked</option></select></label>
       <label className="beneficiary-select"><span className="sr-only">Sort beneficiaries</span><select value={sort} onChange={(event) => setSort(event.target.value as SortMode)}><option value="recent">Recently added</option><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option></select></label>
     </div>
     {loadError ? <div className="panel beneficiaries-state"><h2>Beneficiaries unavailable</h2><p>{loadError}</p><button className="button button-secondary" type="button" onClick={() => void load()} disabled={loading}>{loading ? 'Retrying…' : 'Retry'}</button></div> : loading ? <SectionSkeleton message="Loading your trusted connections..." rows={3} /> : records.length === 0 ? <div className="panel beneficiaries-state"><span className="beneficiaries-empty-icon"><UsersRound size={26} /></span><h2>No beneficiaries yet</h2><p>Add someone you trust to include them in your legacy preferences. They will not receive diary access unless a legacy policy releases it.</p><button className="button button-primary" type="button" onClick={() => setFormOpen(true)}><Plus size={16} /> Add your first beneficiary</button></div> : visibleRecords.length === 0 ? <div className="panel beneficiaries-state"><h2>No matching beneficiaries</h2><p>Try another name, email address, or status filter.</p><button className="button button-secondary" type="button" onClick={() => { setSearch(''); setFilter('all'); }}>Clear filters</button></div> : <div className="beneficiary-grid">{visibleRecords.map((person) => {

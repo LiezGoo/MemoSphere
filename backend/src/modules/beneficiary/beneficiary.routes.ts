@@ -13,6 +13,7 @@ import { environment } from '../../config/environment.js';
 import { createNotification } from '../../utils/notifications.js';
 import { MailDeliveryError } from '../legacy/legacy-mailer.js';
 import { createOutboxEmailToken } from '../legacy/email-token.js';
+import { changeBeneficiaryAccessStatus } from './beneficiary-access.service.js';
 
 const beneficiarySchema = z.object({
   fullName: z.string().trim().min(2).max(100),
@@ -131,7 +132,17 @@ export function createBeneficiaryRouter(authService: AuthService) {
     try { const parsed = beneficiarySchema.partial().safeParse(request.body); if (!parsed.success) throw new RequestValidationError('Invalid beneficiary data.'); const owner = await getOwnerForUser(request.authenticatedUserId!); const current = await prisma.beneficiary.findFirst({ where: { id: request.params.id, ownerId: owner.id }, select: { id: true, email: true } }); if (!current) throw new ConflictError('Beneficiary not found.'); if (parsed.data.email !== undefined && parsed.data.email !== current.email) throw new ConflictError('A beneficiary email cannot be changed because it identifies the invitation and any associated access policies. Remove and invite the correct address instead.'); const record = await prisma.beneficiary.update({ where: { id: current.id, ownerId: owner.id }, data: parsed.data }); response.json({ success: true, data: { beneficiary: record } }); } catch (error) { next(error); }
   });
   router.delete('/:id', async (request, response, next) => {
-    try { const owner = await getOwnerForUser(request.authenticatedUserId!); const current = await prisma.beneficiary.findFirst({ where: { id: request.params.id, ownerId: owner.id }, select: { id: true } }); if (!current) throw new ConflictError('Beneficiary not found.'); await prisma.beneficiary.update({ where: { id: current.id, ownerId: owner.id }, data: { status: 'REVOKED', invitationTokenHash: null, legacyPolicies: { updateMany: { where: { status: { in: ['DRAFT', 'ACTIVE', 'PAUSED'] } }, data: { status: 'REVOKED', activeScopeKey: null, releaseReadyAt: null, releaseRequestedAt: null } } } } }); await recordAudit({ ownerId: owner.id, actorUserId: request.authenticatedUserId, action: 'BENEFICIARY_REVOKED', resourceType: 'BENEFICIARY', resourceId: current.id, result: 'ALLOWED' }); response.status(204).send(); } catch (error) { next(error); }
+    try {
+      const owner = await getOwnerForUser(request.authenticatedUserId!);
+      await changeBeneficiaryAccessStatus({
+        ownerId: owner.id,
+        beneficiaryId: request.params.id,
+        actorUserId: request.authenticatedUserId,
+        ip: request.ip,
+        status: 'REMOVED',
+      });
+      response.status(204).send();
+    } catch (error) { next(error); }
   });
   return router;
 }

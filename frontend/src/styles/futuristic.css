@@ -336,6 +336,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .diary-date-popover button { justify-content: center; color: var(--color-accent); }
 .diary-composer-foot { min-height: 25px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 4px 8px 0 55px; color: var(--color-subtle); font-size: 11px; }
 .diary-composer-foot button { padding: 4px 10px; color: var(--color-accent); background: transparent; border: 0; border-radius: var(--radius-pill); font-weight: 600; }
+.diary-composer-foot button:disabled,.diary-round-button:disabled { cursor: wait; opacity: .7; }
+.diary-save-success { margin: 8px 8px 2px 63px; color: var(--color-success); font-size: 12px; }
+.diary-save-spinner { flex: 0 0 auto; animation: diary-save-spin .9s linear infinite; }
+@keyframes diary-save-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .diary-save-spinner { animation: none; } }
 .diary-history-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 35px 0 8px; color: var(--color-muted); font-size: 12px; }
 .diary-history-toolbar .search-input { width: min(310px,100%); min-height: 38px; padding: 0 12px; color: var(--color-muted); background: var(--surface-glass); border: 1px solid var(--border-soft); border-radius: var(--radius-pill); }
 .diary-history-toolbar .search-input input { color: var(--color-text); font-size: 14px; }

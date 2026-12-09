@@ -13,6 +13,11 @@ export class ApiError extends Error {
   }
 }
 
+function redirectToLoginOnUnauthorized(status: number, code?: string) {
+  if (status !== 401 || code === 'GOOGLE_DRIVE_CONNECTION_EXPIRED' || typeof window === 'undefined' || window.location.pathname.startsWith('/login') || window.location.pathname.startsWith('/register') || window.location.pathname.startsWith('/trusted')) return;
+  window.location.replace('/login');
+}
+
 export type AuthMeResponse = { success: true; data: { user: AuthUser } };
 export type Beneficiary = {
   id: string;
@@ -44,6 +49,7 @@ export type NotificationItem = { id: string; type: 'COUNTDOWN' | 'REMINDER' | 'R
 export type Profile = { id: string; fullName: string; email: string; bio: string | null; avatarUrl: string | null; timezone: string; notificationPreferences: { countdown: boolean; reminder: boolean; revision_ready: boolean; system: boolean }; createdAt: string; updatedAt: string };
 export type UserFileCategory = 'photo' | 'document' | 'credential';
 export type UserFile = { id: string; driveFileId: string; name: string; mime: string; size: string; category: UserFileCategory; createdAt: string };
+export type GoogleDriveStatus = { configured: boolean; state: 'not_configured' | 'not_connected' | 'connected' | 'expired'; email: string | null };
 export type UserPlaylist = { id: string; kind?: 'playlist' | 'video'; youtubePlaylistId: string | null; youtubeVideoId?: string | null; startSeconds?: number | null; title: string; position: number; createdAt: string };
 export type LegacyBeneficiaryPolicy = { id: string; name: string; status: string; releaseAt: string | null; releaseReadyAt: string | null; releasedAt: string | null; createdAt: string };
 export type LegacyBeneficiary = { id: string; fullName: string; email: string; relationship: string | null; status: string; verifiedAt?: string | null; createdAt: string; invitationExpiresAt: string | null; invitationSentAt: string | null; legacyPolicies: LegacyBeneficiaryPolicy[] };
@@ -67,10 +73,8 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
   });
 
   if (!response.ok) {
-    const payload = await response.json().catch(() => undefined) as { error?: { message?: string; requestId?: string } } | undefined;
-    if (response.status === 401 && typeof window !== 'undefined' && !window.location.pathname.startsWith('/login') && !window.location.pathname.startsWith('/register') && !window.location.pathname.startsWith('/trusted')) {
-      window.location.replace('/login');
-    }
+    const payload = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string; requestId?: string } } | undefined;
+    redirectToLoginOnUnauthorized(response.status, payload?.error?.code);
     const requestId = payload?.error?.requestId;
     const message = payload?.error?.message ?? `Request failed with status ${response.status}`;
     const retryAfterHeader = response.headers.get('Retry-After');
@@ -98,7 +102,18 @@ export const authService = {
 
 export const diaryService = {
   list: (query = '') => apiRequest<{ success: true; data: { entries: ApiDiaryEntry[]; pagination: { page: number; pageSize: number; total: number; totalPages: number } } }>(`/api/diary/entries${query}`, { cache: 'no-store' }).then((result) => result.data),
-  create: (payload: unknown) => apiRequest<{ success: true; data: { entry: ApiDiaryEntry } }>('/api/diary/entries', { method: 'POST', body: JSON.stringify(payload) }).then((result) => result.data.entry),
+  create: async (payload: unknown) => {
+    const startedAt = performance.now();
+    console.info(JSON.stringify({ event: 'diary.create.performance', stage: 'submission_started' }));
+    try {
+      const result = await apiRequest<{ success: true; data: { entry: ApiDiaryEntry } }>('/api/diary/entries', { method: 'POST', body: JSON.stringify(payload) });
+      console.info(JSON.stringify({ event: 'diary.create.performance', stage: 'frontend_request', outcome: 'success', durationMs: Number((performance.now() - startedAt).toFixed(2)) }));
+      return result.data.entry;
+    } catch (error) {
+      console.info(JSON.stringify({ event: 'diary.create.performance', stage: 'frontend_request', outcome: 'failed', durationMs: Number((performance.now() - startedAt).toFixed(2)) }));
+      throw error;
+    }
+  },
   get: (id: string) => apiRequest<{ success: true; data: { entry: ApiDiaryEntry } }>(`/api/diary/entries/${id}`, { cache: 'no-store' }).then((result) => result.data.entry),
   update: (id: string, payload: unknown) => apiRequest<{ success: true; data: { entry: ApiDiaryEntry } }>(`/api/diary/entries/${id}`, { method: 'PUT', body: JSON.stringify(payload) }).then((result) => result.data.entry),
   setFavorite: (id: string, isFavorite: boolean) => apiRequest<{ success: true; data: { entry: ApiDiaryEntry } }>(`/api/diary/entries/${id}/favorite`, { method: 'PATCH', body: JSON.stringify({ isFavorite }) }).then((result) => result.data.entry),
@@ -114,7 +129,47 @@ export const diaryService = {
 
 export const filesService = {
   list: (category?: UserFileCategory) => apiRequest<{ success: true; data: { files: UserFile[] } }>(`/api/files${category ? `?category=${encodeURIComponent(category)}` : ''}`, { cache: 'no-store' }).then((result) => result.data.files),
-  create: (metadata: Omit<UserFile, 'id' | 'createdAt' | 'size'> & { size: number }) => apiRequest<{ success: true; data: { file: UserFile } }>('/api/files', { method: 'POST', body: JSON.stringify(metadata) }).then((result) => result.data.file),
+  driveStatus: () => apiRequest<{ success: true; data: GoogleDriveStatus }>('/api/files/google/status', { cache: 'no-store' }).then((result) => result.data),
+  connectDrive: () => apiRequest<{ success: true; data: { authorizationUrl: string } }>('/api/files/google/connect', { method: 'POST', body: '{}' }).then((result) => result.data.authorizationUrl),
+  completeDriveAuthorization: (payload: { state: string; code?: string; error?: string }) => apiRequest<{ success: true; data: { result: 'connected' | 'denied' | 'failed' } }>('/api/files/google/callback', { method: 'POST', body: JSON.stringify(payload) }).then((result) => result.data.result),
+  disconnectDrive: () => apiRequest<{ success: true; data: { disconnected: true; warning: string | null } }>('/api/files/google/connection', { method: 'DELETE' }).then((result) => result.data),
+  upload: (file: File, category: UserFileCategory, signal: AbortSignal, onProgress: (progress: number) => void) => new Promise<UserFile>((resolve, reject) => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    form.append('category', category);
+    const request = new XMLHttpRequest();
+    const finish = () => signal.removeEventListener('abort', abort);
+    const abort = () => request.abort();
+    request.open('POST', '/api/files/google/files');
+    request.withCredentials = true;
+    request.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(Math.round((event.loaded / event.total) * 100)); };
+    request.onload = () => {
+      finish();
+      let payload: { success?: boolean; data?: { file?: UserFile }; error?: { code?: string; message?: string } } | undefined;
+      try { payload = JSON.parse(request.responseText) as typeof payload; } catch { payload = undefined; }
+      if (request.status >= 200 && request.status < 300 && payload?.data?.file) {
+        resolve(payload.data.file);
+        return;
+      }
+      redirectToLoginOnUnauthorized(request.status, payload?.error?.code);
+      reject(new ApiError(request.status, payload?.error?.message ?? 'Google Drive upload failed.'));
+    };
+    request.onerror = () => { finish(); reject(new TypeError('MemoSphere could not reach the server. Check your connection and try again.')); };
+    request.onabort = () => { finish(); reject(new DOMException('Upload cancelled.', 'AbortError')); };
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+    else request.send(form);
+  }),
+  content: async (id: string, download = false) => {
+    const response = await fetch(`/api/files/google/files/${encodeURIComponent(id)}/content${download ? '?download=true' : ''}`, { credentials: 'include' });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => undefined) as { error?: { code?: string; message?: string } } | undefined;
+      redirectToLoginOnUnauthorized(response.status, payload?.error?.code);
+      throw new ApiError(response.status, payload?.error?.message ?? `Request failed with status ${response.status}`);
+    }
+    return { blob: await response.blob(), filename: response.headers.get('Content-Disposition') };
+  },
+  link: (id: string) => apiRequest<{ success: true; data: { url: string } }>(`/api/files/google/files/${encodeURIComponent(id)}/link`).then((result) => result.data.url),
   rename: (id: string, name: string) => apiRequest<{ success: true; data: { file: UserFile } }>(`/api/files/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ name }) }).then((result) => result.data.file),
   remove: (id: string) => apiRequest<void>(`/api/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   listPlaylists: () => apiRequest<{ success: true; data: { playlists: UserPlaylist[] } }>('/api/files/playlists', { cache: 'no-store' }).then((result) => result.data.playlists),

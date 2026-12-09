@@ -88,6 +88,16 @@ describe('beneficiary portal authorization', () => {
     expect(db.entryFindMany).not.toHaveBeenCalled();
   });
 
+  it('denies a removed beneficiary using an existing signed-in session', async () => {
+    await request(app()).get('/api/beneficiary-portal/portal/policies/removed-owner-policy')
+      .set('Cookie', 'alaala_session=session')
+      .expect(404);
+    expect(db.policyFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: 'removed-owner-policy', beneficiary: { userId: user.id, status: { in: ['ACCEPTED', 'VERIFIED'] } } },
+    }));
+    expect(db.entryFindMany).not.toHaveBeenCalled();
+  });
+
   it('denies a released policy after its grant has expired', async () => {
     db.policyFindFirst.mockResolvedValue({
       id: 'expired-policy', ownerId: 'owner-a', status: 'RELEASED',

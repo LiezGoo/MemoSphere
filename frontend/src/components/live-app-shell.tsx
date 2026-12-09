@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  Archive, ArrowUp, ArrowUpRight, BookHeart, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Grid2X2, Heart, Image as ImageIcon, KeyRound,
+  Archive, ArrowUp, ArrowUpRight, BookHeart, BookOpen, CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, Grid2X2, Heart, Image as ImageIcon, KeyRound, LoaderCircle,
   ImagePlus, List as ListIcon, Mic, MoreHorizontal, Music2, Plus, RotateCcw, ShieldCheck, Sparkles, Trash2, UsersRound, X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -199,6 +199,25 @@ function groupDiaryByDay(entries: ApiDiaryEntry[]) {
   }
   return [...groups.entries()].map(([key, group]) => ({ key, ...group }));
 }
+type DiaryFilters = { favorites: boolean; withPhotos: boolean; withAudio: boolean; archived: boolean };
+function matchesDiaryFilters(entry: ApiDiaryEntry, filters: DiaryFilters, viewMode: 'list' | 'grid' | 'calendar', calendarMonth: Date) {
+  if (filters.archived ? entry.status !== 'ARCHIVED' : entry.status !== 'PRESERVED') return false;
+  if (filters.favorites && !entry.isFavorite) return false;
+  if (filters.withPhotos && !(entry.photoCount ?? entry.photos?.length ?? 0)) return false;
+  if (filters.withAudio && entry.inputMethod !== 'VOICE' && !entry.media?.some((media) => media.mediaType === 'AUDIO' || media.mediaType === 'VOICE_MESSAGE')) return false;
+  if (viewMode === 'calendar') {
+    const date = diaryDate(entry);
+    if (!date || date.getFullYear() !== calendarMonth.getFullYear() || date.getMonth() !== calendarMonth.getMonth()) return false;
+  }
+  return true;
+}
+function sortDiaryEntries(entries: ApiDiaryEntry[], sort: 'newest' | 'oldest' | 'updated-newest') {
+  return [...entries].sort((a, b) => sort === 'oldest'
+    ? Date.parse(a.entryDate) - Date.parse(b.entryDate)
+    : sort === 'updated-newest'
+      ? Date.parse(b.updatedAt ?? b.createdAt ?? b.entryDate) - Date.parse(a.updatedAt ?? a.createdAt ?? a.entryDate)
+      : Date.parse(b.entryDate) - Date.parse(a.entryDate));
+}
 
 function DiaryView() {
   const [entries, setEntries] = useState<ApiDiaryEntry[]>([]);
@@ -220,6 +239,7 @@ function DiaryView() {
   const [selectedError, setSelectedError] = useState<string | null>(null);
 
   const load = useCallback(async (nextPage = 1, append = false) => {
+    const revisionAtStart = createRevision.current;
     if (append) setLoadingMore(true); else { setLoading(true); setError(null); }
     const params = new URLSearchParams({ page: String(nextPage), pageSize: viewMode === 'calendar' ? '100' : '20', sort });
     for (const [key, value] of Object.entries(filters)) if (value) params.set(key, 'true');
@@ -231,14 +251,21 @@ function DiaryView() {
     }
     try {
       const result = await diaryService.list(`?${params}`);
+      const creationsDuringRequest = [...creationsInFlight.current.values()]
+        .filter(({ entry, revision }) => revision > revisionAtStart && matchesDiaryFilters(entry, filters, viewMode, calendarMonth));
+      const resultIds = new Set(result.entries.map((entry) => entry.id));
+      const racedEntries = creationsDuringRequest.map(({ entry }) => entry).filter((entry) => !resultIds.has(entry.id));
       setEntries((current) => {
-        if (!append) return result.entries;
+        if (!append) return sortDiaryEntries([...result.entries, ...racedEntries], sort);
         const loadedIds = new Set(current.map((entry) => entry.id));
         return [...current, ...result.entries.filter((entry) => !loadedIds.has(entry.id))];
       });
-      setTotal(result.pagination.total);
+      setTotal(result.pagination.total + racedEntries.length);
       setPage(result.pagination.page);
-      setHasMore(result.pagination.page < result.pagination.totalPages);
+      setHasMore(result.pagination.page < Math.ceil((result.pagination.total + racedEntries.length) / result.pagination.pageSize));
+      for (const [id, creation] of creationsInFlight.current) {
+        if (creation.revision <= revisionAtStart) creationsInFlight.current.delete(id);
+      }
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : 'Unable to load entries.');
     } finally {
@@ -254,9 +281,21 @@ function DiaryView() {
   const [draft, setDraft] = useState({ originalContent: '' }); const [editing, setEditing] = useState(false);
   const [photos, setPhotos] = useState<Array<{ id: string; name: string; preview: string; progress: number; error?: string }>>([]);
   const [voice, setVoice] = useState(false); const [voiceEntry, setVoiceEntry] = useState(false); const [transcript, setTranscript] = useState(''); const [sourceTranscript, setSourceTranscript] = useState(''); const [recording, setRecording] = useState(false); const [saving, setSaving] = useState(false); const [createError, setCreateError] = useState('');
+  const [createNotice, setCreateNotice] = useState('');
+  const savingRef = useRef(false);
+  const createRevision = useRef(0);
+  const creationsInFlight = useRef(new Map<string, { entry: ApiDiaryEntry; revision: number }>());
+  const pendingVisibleEntry = useRef<{ id: string; startedAt: number } | null>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
-  useEffect(() => { if (entries.length === 0) editor.current?.focus(); }, [entries.length]);
+  useEffect(() => {
+    if (entries.length === 0) editor.current?.focus();
+    const pending = pendingVisibleEntry.current;
+    if (pending && entries.some((entry) => entry.id === pending.id)) {
+      console.info(JSON.stringify({ event: 'diary.create.performance', stage: 'frontend_update', durationMs: Number((performance.now() - pending.startedAt).toFixed(2)) }));
+      pendingVisibleEntry.current = null;
+    }
+  }, [entries]);
   const setContent = (value: string) => { setDraft((current) => ({ ...current, originalContent: value })); if (editor.current) { editor.current.style.height = 'auto'; editor.current.style.height = `${Math.min(editor.current.scrollHeight, 192)}px`; } };
   const selectPhotos = async (files: FileList | File[]) => {
     const selected = Array.from(files);
@@ -278,13 +317,31 @@ function DiaryView() {
     }
   };
   const createEntry = async () => {
+    if (savingRef.current) return;
     const originalContent = draft.originalContent.trim();
     if (!originalContent && photos.length === 0) { setCreateError('Add text or at least one photo.'); return; }
     if (photos.some((photo) => photo.progress < 100 || photo.error)) { setCreateError('Wait for photos to finish uploading or remove failed photos.'); return; }
     if (voiceEntry && !sourceTranscript.trim()) { setCreateError('Transcribe your recording before saving the voice entry.'); return; }
-    setSaving(true); setCreateError('');
-    try { await diaryService.create({ originalContent, photoPublicIds: photos.map((photo) => photo.id), inputMethod: voiceEntry ? 'VOICE' : 'TEXT', ...(voiceEntry ? { transcript: sourceTranscript.trim() } : {}) }); photos.forEach((photo) => URL.revokeObjectURL(photo.preview)); setPhotos([]); setDraft({ originalContent: '' }); setTranscript(''); setSourceTranscript(''); setVoice(false); setVoiceEntry(false); setRecording(false); load(); }
-    catch (reason) { setCreateError(reason instanceof ApiError ? reason.message : 'Unable to save entry.'); } finally { setSaving(false); }
+    savingRef.current = true;
+    const requestStartedAt = performance.now();
+    setSaving(true); setCreateError(''); setCreateNotice('');
+    try {
+      const entry = await diaryService.create({ originalContent, photoPublicIds: photos.map((photo) => photo.id), inputMethod: voiceEntry ? 'VOICE' : 'TEXT', ...(voiceEntry ? { transcript: sourceTranscript.trim() } : {}) });
+      const showCreatedEntry = matchesDiaryFilters(entry, filters, viewMode, calendarMonth);
+      if (showCreatedEntry) {
+        const revision = ++createRevision.current;
+        creationsInFlight.current.set(entry.id, { entry, revision });
+        pendingVisibleEntry.current = { id: entry.id, startedAt: requestStartedAt };
+        setEntries((current) => sortDiaryEntries([entry, ...current.filter((item) => item.id !== entry.id)], sort));
+        setTotal((current) => current + 1);
+        setHasMore(total + 1 > page * (viewMode === 'calendar' ? 100 : 20));
+      }
+      setCreateNotice('Your diary entry was saved.');
+      photos.forEach((photo) => URL.revokeObjectURL(photo.preview));
+      setPhotos([]); setDraft({ originalContent: '' }); setTranscript(''); setSourceTranscript(''); setVoice(false); setVoiceEntry(false); setRecording(false);
+    }
+    catch (reason) { setCreateError(reason instanceof ApiError ? reason.message : 'Unable to save entry.'); }
+    finally { savingRef.current = false; setSaving(false); }
   };
   const groups = useMemo(() => {
     const years = new Map<number | null, Map<number | null, ApiDiaryEntry[]>>();
@@ -324,14 +381,14 @@ function DiaryView() {
   };
   return <section className="diary-page"><h1 className="diary-access-title">My diary</h1><header className="diary-greeting"><p>What's on your mind today?</p><span>A quiet place for what matters.</span></header>
     <div className="diary-composer" onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); void createEntry(); } }}>
-      <div className="diary-compose-line" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void selectPhotos(event.dataTransfer.files); }} onPaste={(event) => { const pasted = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/')); if (pasted.length) void selectPhotos(pasted); }}>
-        <button type="button" className="diary-round-button" aria-label="Add photo" onClick={() => photoInput.current?.click()}><ImagePlus size={18} /></button>
-        <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(event) => { if (event.target.files) void selectPhotos(event.target.files); event.currentTarget.value = ''; }} />
-        {photos.length > 0 && <div className="diary-photo-strip" aria-label={`${photos.length} of 5 photos selected`}><span className="diary-photo-count">{photos.length}/5</span>{photos.map((photo) => <div className="diary-photo-item" key={photo.id}><img src={photo.preview} alt={photo.name} /><button type="button" aria-label={`Remove ${photo.name}`} onClick={() => { URL.revokeObjectURL(photo.preview); if (photo.progress === 100 && !photo.error) void diaryService.discardPhoto(photo.id).catch(() => undefined); setPhotos((current) => current.filter((item) => item.id !== photo.id)); }}><X size={13} /></button>{photo.progress < 100 && !photo.error && <progress max="100" value={photo.progress} aria-label={`Uploading ${photo.name}`} />}{photo.error && <span className="field-error" role="alert">{photo.error}</span>}</div>)}</div>}
-        {voice ? <div className="diary-voice-wrap"><VoiceJournal transcript={transcript} onTranscriptChange={setTranscript} onTranscribed={setSourceTranscript} onRecordingChange={setRecording} disabled={saving} /></div> : <textarea ref={editor} className="diary-textarea" aria-label="Diary entry" rows={1} maxLength={100000} placeholder="Write about your day, or add photos..." value={draft.originalContent} onChange={(event) => { if (voiceEntry) setSourceTranscript(''); setContent(event.target.value); }} />}
-        {!voice && <button type="button" className={`diary-round-button diary-submit ${draft.originalContent.trim() ? 'has-text' : ''}`} aria-label={draft.originalContent.trim() ? 'Save diary entry' : 'Speak instead'} title={draft.originalContent.trim() ? 'Save diary entry' : 'Speak instead'} disabled={saving} onClick={() => { if (draft.originalContent.trim()) void createEntry(); else { setVoiceEntry(true); setVoice(true); } }}>{draft.originalContent.trim() ? <ArrowUp size={19} /> : <Mic size={18} />}</button>}
-      </div>{voice && <div className="diary-voice-actions"><span className={recording ? 'recording-indicator' : ''}>{recording ? 'Recording…' : 'Voice entry'}</span><button type="button" aria-label="Cancel voice entry" onClick={() => { setVoice(false); setVoiceEntry(false); setTranscript(''); setSourceTranscript(''); setRecording(false); }}>×</button><button type="button" aria-label="Use transcription" disabled={!sourceTranscript} onClick={() => { setContent(transcript); setVoice(false); }}><Check size={17} /></button></div>}
-      {createError && <p className="field-error" role="alert">{createError}</p>}<div className="diary-composer-foot"><span>Enter for a new line · Ctrl/Cmd + Enter to save</span>{(draft.originalContent.trim() || photos.length > 0) && <button type="button" onClick={() => void createEntry()} disabled={saving || photos.some((photo) => photo.progress < 100 && !photo.error)}>{saving ? 'Saving…' : 'Save diary entry'}</button>}</div>
+      <div className="diary-compose-line" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); if (!saving) void selectPhotos(event.dataTransfer.files); }} onPaste={(event) => { const pasted = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/')); if (!saving && pasted.length) void selectPhotos(pasted); }}>
+        <button type="button" className="diary-round-button" aria-label="Add photo" disabled={saving} onClick={() => photoInput.current?.click()}><ImagePlus size={18} /></button>
+        <input ref={photoInput} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden disabled={saving} onChange={(event) => { if (event.target.files) void selectPhotos(event.target.files); event.currentTarget.value = ''; }} />
+        {photos.length > 0 && <div className="diary-photo-strip" aria-label={`${photos.length} of 5 photos selected`}><span className="diary-photo-count">{photos.length}/5</span>{photos.map((photo) => <div className="diary-photo-item" key={photo.id}><img src={photo.preview} alt={photo.name} /><button type="button" aria-label={`Remove ${photo.name}`} disabled={saving} onClick={() => { URL.revokeObjectURL(photo.preview); if (photo.progress === 100 && !photo.error) void diaryService.discardPhoto(photo.id).catch(() => undefined); setPhotos((current) => current.filter((item) => item.id !== photo.id)); }}><X size={13} /></button>{photo.progress < 100 && !photo.error && <progress max="100" value={photo.progress} aria-label={`Uploading ${photo.name}`} />}{photo.error && <span className="field-error" role="alert">{photo.error}</span>}</div>)}</div>}
+        {voice ? <div className="diary-voice-wrap"><VoiceJournal transcript={transcript} onTranscriptChange={setTranscript} onTranscribed={setSourceTranscript} onRecordingChange={setRecording} disabled={saving} /></div> : <textarea ref={editor} className="diary-textarea" aria-label="Diary entry" rows={1} maxLength={100000} placeholder="Write about your day, or add photos..." value={draft.originalContent} disabled={saving} onChange={(event) => { if (voiceEntry) setSourceTranscript(''); setContent(event.target.value); }} />}
+        {!voice && <button type="button" className={`diary-round-button diary-submit ${draft.originalContent.trim() ? 'has-text' : ''}`} aria-label={saving ? 'Saving diary entry' : draft.originalContent.trim() ? 'Save diary entry' : 'Speak instead'} title={draft.originalContent.trim() ? 'Save diary entry' : 'Speak instead'} aria-busy={saving} disabled={saving} onClick={() => { if (draft.originalContent.trim()) void createEntry(); else { setVoiceEntry(true); setVoice(true); } }}>{saving ? <LoaderCircle className="diary-save-spinner" size={18} /> : draft.originalContent.trim() ? <ArrowUp size={19} /> : <Mic size={18} />}</button>}
+      </div>{voice && <div className="diary-voice-actions"><span className={recording ? 'recording-indicator' : ''}>{recording ? 'Recording…' : 'Voice entry'}</span><button type="button" aria-label="Cancel voice entry" disabled={saving} onClick={() => { setVoice(false); setVoiceEntry(false); setTranscript(''); setSourceTranscript(''); setRecording(false); }}>×</button><button type="button" aria-label="Use transcription" disabled={saving || !sourceTranscript} onClick={() => { setContent(transcript); setVoice(false); }}><Check size={17} /></button></div>}
+      {createNotice && <p className="diary-save-success" role="status">{createNotice}</p>}{createError && <p className="field-error" role="alert">{createError}</p>}<div className="diary-composer-foot"><span>Enter for a new line · Ctrl/Cmd + Enter to save</span>{(draft.originalContent.trim() || photos.length > 0) && <button type="button" aria-busy={saving} onClick={() => void createEntry()} disabled={saving || photos.some((photo) => photo.progress < 100 && !photo.error)}>{saving && <LoaderCircle className="diary-save-spinner" size={14} />}{saving ? 'Saving…' : 'Save diary entry'}</button>}</div>
     </div>
     <section className="diary-library-toolbar" aria-label="Diary organization">
       <div className="diary-library-toolbar-top"><strong>{filters.archived ? 'Archived entries' : 'Your entries'} {!error && <span>{total}</span>}</strong>
@@ -427,6 +484,7 @@ function WritingView() {
   const [search, setSearch] = useState('');
   const [sourceEntry, setSourceEntry] = useState<ApiDiaryEntry | null>(null);
   const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
   const [pickerLoading, setPickerLoading] = useState(false);
   const [selectingEntryId, setSelectingEntryId] = useState('');
   const editor = useRef<HTMLTextAreaElement>(null);
@@ -499,14 +557,16 @@ function WritingView() {
     } finally { setProcessing(false); abortRef.current = null; }
   };
   const saveNew = async () => {
-    if (!output.trim()) return;
+    if (savingRef.current || !output.trim()) return;
+    savingRef.current = true;
     setSaving(true); setError('');
     try { await diaryService.create({ originalContent: output, inputMethod: 'TEXT' }); setOutput(''); setHistory([]); setSourceEntry(null); setText(''); }
     catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to save as a new entry.'); }
-    finally { setSaving(false); }
+    finally { savingRef.current = false; setSaving(false); }
   };
   const saveRevision = async () => {
-    if (!sourceEntry || !output.trim()) return;
+    if (savingRef.current || !sourceEntry || !output.trim()) return;
+    savingRef.current = true;
     setSaving(true); setError('');
     try {
       await writingModeService.saveRevision(sourceEntry.id, {
@@ -518,7 +578,7 @@ function WritingView() {
       setOutput('');
       setHistory([]);
     } catch (reason) { setError(reason instanceof ApiError ? reason.message : 'Unable to save this revision.'); }
-    finally { setSaving(false); }
+    finally { savingRef.current = false; setSaving(false); }
   };
   const appendInstruction = (chip: string) => setInstruction((current) => current ? `${current}${current.endsWith('.') ? ' ' : ', '}${chip}` : chip);
   const visibleEntries = entries.filter((entry) => `${entry.title} ${entry.preview}`.toLowerCase().includes(search.toLowerCase()));
@@ -546,7 +606,7 @@ function WritingView() {
       </section>
       <section className="panel writing-result-panel" aria-labelledby="writing-result-heading" aria-live="polite">
         <div className="editor-top"><strong id="writing-result-heading">Result</strong>{output && <label className="writing-highlight"><input type="checkbox" checked={highlight} onChange={(event) => setHighlight(event.target.checked)} /> Highlight changes</label>}</div>
-        {output ? <><textarea className="writing-textarea writing-output" value={output} onChange={(event) => setOutput(event.target.value)} aria-label="Editable result" />{highlight && <div className="writing-highlight-preview" aria-label="Change highlights">{changedWords}</div>}<div className="writing-result-actions"><Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(output); } catch { setError('Unable to copy. Select the result and copy it manually.'); } }}>Copy</Button><Button variant="secondary" onClick={() => void process()} disabled={!text.trim() || processing || (mode !== 'VERBATIM' && !consent)}>Process again</Button></div><div className="writing-save-actions"><Button onClick={() => void saveNew()} disabled={saving}>Save as new entry</Button>{sourceEntry && <Button variant="secondary" onClick={() => void saveRevision()} disabled={saving}>Save as revision of this entry</Button>}<Button variant="secondary" onClick={() => { setOutput(''); setHistory([]); }}>Discard</Button></div></> : <p className="writing-empty">Your result will appear here.</p>}
+        {output ? <><textarea className="writing-textarea writing-output" value={output} onChange={(event) => setOutput(event.target.value)} aria-label="Editable result" />{highlight && <div className="writing-highlight-preview" aria-label="Change highlights">{changedWords}</div>}<div className="writing-result-actions"><Button variant="secondary" onClick={async () => { try { await navigator.clipboard.writeText(output); } catch { setError('Unable to copy. Select the result and copy it manually.'); } }}>Copy</Button><Button variant="secondary" onClick={() => void process()} disabled={!text.trim() || processing || (mode !== 'VERBATIM' && !consent)}>Process again</Button></div><div className="writing-save-actions"><Button onClick={() => void saveNew()} disabled={saving} aria-busy={saving}>{saving && <LoaderCircle className="diary-save-spinner" size={14} />}{saving ? 'Saving...' : 'Save as new entry'}</Button>{sourceEntry && <Button variant="secondary" onClick={() => void saveRevision()} disabled={saving} aria-busy={saving}>{saving && <LoaderCircle className="diary-save-spinner" size={14} />}{saving ? 'Saving...' : 'Save as revision of this entry'}</Button>}<Button variant="secondary" onClick={() => { setOutput(''); setHistory([]); }}>Discard</Button></div></> : <p className="writing-empty">Your result will appear here.</p>}
         {history.length > 0 && <div className="writing-history"><span>Recent results</span>{history.map((item, index) => <button type="button" key={`${item.slice(0,20)}-${index}`} onClick={() => setOutput(item)}>{item.slice(0, 42)}{item.length > 42 ? '…' : ''}</button>)}</div>}
       </section>
     </div>
@@ -563,6 +623,7 @@ function CreateEntryDialog({ onClose, onSaved }: { onClose: () => void; onSaved:
   const [voiceHasRecording, setVoiceHasRecording] = useState(false);
   const [error, setError] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const isSavingRef = useRef(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
 
   const close = () => {
@@ -573,6 +634,7 @@ function CreateEntryDialog({ onClose, onSaved }: { onClose: () => void; onSaved:
 
   const save = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSavingRef.current) return;
     const originalContent = (inputMode === 'VOICE' ? transcript : form.originalContent).trim();
     if (!originalContent) {
       setError('Diary content is required.');
@@ -583,12 +645,14 @@ function CreateEntryDialog({ onClose, onSaved }: { onClose: () => void; onSaved:
       return;
     }
     setError('');
+    isSavingRef.current = true;
     setIsSaving(true);
     try {
       await diaryService.create({ originalContent, inputMethod: inputMode, ...(inputMode === 'VOICE' ? { transcript: sourceTranscript.trim() } : {}) });
       onSaved();
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : 'Unable to save entry.');
+      isSavingRef.current = false;
       setIsSaving(false);
     }
   };
@@ -601,7 +665,7 @@ function CreateEntryDialog({ onClose, onSaved }: { onClose: () => void; onSaved:
     </div>
     {inputMode === 'TEXT' ? <label className="form-field"><span>Entry</span><textarea required rows={6} value={form.originalContent} maxLength={100000} onChange={(event) => setForm({ ...form, originalContent: event.target.value })} /></label> : <VoiceJournal transcript={transcript} onTranscriptChange={setTranscript} onTranscribed={(value) => setSourceTranscript(value)} onRecordingChange={setVoiceHasRecording} disabled={isSaving} />}
     {error && <p className="field-error" role="alert">{error}</p>}
-    <div className="dialog-actions"><Button type="button" variant="secondary" onClick={close} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving || (inputMode === 'VOICE' && !transcript.trim())}>{isSaving ? 'Saving...' : 'Save diary entry'}</Button></div>
+    <div className="dialog-actions"><Button type="button" variant="secondary" onClick={close} disabled={isSaving}>Cancel</Button><Button type="submit" disabled={isSaving || (inputMode === 'VOICE' && !transcript.trim())} aria-busy={isSaving}>{isSaving && <LoaderCircle className="diary-save-spinner" size={14} />}{isSaving ? 'Saving...' : 'Save diary entry'}</Button></div>
   </form>{confirmDiscard && <ConfirmDialog title="Discard this diary entry?" description="Your unsaved diary entry and recording will be discarded." confirmLabel="Discard entry" onClose={() => setConfirmDiscard(false)} onConfirm={() => { setConfirmDiscard(false); onClose(); }} />}</Modal>;
 }
 export default function LiveAppShell() { const pathname = usePathname(); const router = useRouter(); const [create, setCreate] = useState(false); const page = pathname === '/my-diary' ? <DiaryView /> : pathname === '/files' ? <FilesPage /> : pathname === '/beneficiaries' ? <BeneficiariesPage /> : pathname === '/legacy-policy' ? <PolicyView /> : pathname === '/letter-of-wishes' ? <WishesEditor /> : pathname === '/activity-logs' ? <ActivityView /> : pathname === '/ai-diary' ? <AssistantView /> : pathname === '/writing-modes' ? <WritingView /> : pathname === '/settings' ? <SettingsView /> : pathname === '/profile' ? <ProfileSettings /> : <DashboardView onWrite={() => setCreate(true)} />; return <><div className="page-content"><div className="page-content-inner">{page}</div></div>{create && <CreateEntryDialog onClose={() => setCreate(false)} onSaved={() => { setCreate(false); router.refresh(); }} />}</>; }

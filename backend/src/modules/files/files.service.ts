@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { prisma } from '../../config/prisma.js';
-import { ConflictError, ResourceNotFound } from '../../exceptions/index.js';
+import { ConflictError, ProviderFailureError, ResourceNotFound } from '../../exceptions/index.js';
 import { getOwnerForUser } from '../../utils/owner.js';
-import type { fileCreateSchema, playlistCreateSchema } from './files.validation.js';
+import { sanitizeDriveFileName } from './files.validation.js';
+import type { driveUploadSchema, fileCreateSchema, playlistCreateSchema } from './files.validation.js';
+import { googleDriveRequest } from './google-drive.service.js';
 import type { z } from 'zod';
 
 const MAX_PLAYLISTS = 30;
@@ -22,17 +25,106 @@ export async function createUserFile(userId: string, input: z.infer<typeof fileC
   }
 }
 
-export async function renameUserFile(userId: string, id: string, name: string) {
+async function ensureDriveFolder(userId: string, name: string, parentId?: string) {
+  const conditions = [`name='${name}'`, "mimeType='application/vnd.google-apps.folder'", 'trashed=false'];
+  if (parentId) conditions.push(`'${parentId}' in parents`);
+  const query = encodeURIComponent(conditions.join(' and '));
+  const found = await googleDriveRequest(userId, `/files?q=${query}&pageSize=20&fields=files(id)`);
+  const listing = await found.json() as { files?: Array<{ id?: unknown }> };
+  const id = listing.files?.find((item) => typeof item.id === 'string')?.id;
+  if (typeof id === 'string') return id;
+  const created = await googleDriveRequest(userId, '/files?fields=id', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, mimeType: 'application/vnd.google-apps.folder', ...(parentId ? { parents: [parentId] } : {}) }),
+  });
+  const folder = await created.json() as { id?: unknown };
+  if (typeof folder.id !== 'string') throw new ProviderFailureError('Google Drive did not return the new folder ID.');
+  return folder.id;
+}
+
+export async function uploadUserFile(userId: string, input: z.infer<typeof driveUploadSchema>, content: Buffer) {
+  const root = await ensureDriveFolder(userId, 'MemoSphere Files');
+  const folder = await ensureDriveFolder(userId, input.category === 'photo' ? 'Photos' : input.category === 'credential' ? 'Credentials' : 'Documents', root);
+  const boundary = `memosphere-${randomUUID()}`;
+  const metadata = Buffer.from(JSON.stringify({ name: sanitizeDriveFileName(input.name), mimeType: input.mime, parents: [folder] }));
+  const separator = Buffer.from(`--${boundary}\r\n`);
+  const body = Buffer.concat([
+    separator,
+    Buffer.from('Content-Type: application/json; charset=UTF-8\r\n\r\n'),
+    metadata,
+    Buffer.from(`\r\n--${boundary}\r\nContent-Type: ${input.mime}\r\n\r\n`),
+    content,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  ]);
+  const response = await googleDriveRequest(userId, '/files?uploadType=multipart&fields=id', {
+    method: 'POST',
+    headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
+    body,
+  });
+  const uploaded = await response.json() as { id?: unknown };
+  if (typeof uploaded.id !== 'string' || !/^[A-Za-z0-9_-]{8,200}$/.test(uploaded.id)) {
+    throw new ProviderFailureError('Google Drive returned an invalid file ID.');
+  }
+  try {
+    return await createUserFile(userId, { ...input, driveFileId: uploaded.id });
+  } catch (error) {
+    try {
+      await googleDriveRequest(userId, `/files/${encodeURIComponent(uploaded.id)}`, { method: 'DELETE' });
+    } catch (cleanupError) {
+      console.error(JSON.stringify({ event: 'google_drive.upload.cleanup_failed', message: cleanupError instanceof Error ? cleanupError.message : 'Unknown cleanup failure.' }));
+    }
+    throw error;
+  }
+}
+
+export async function getOwnedUserFile(userId: string, id: string) {
   const owner = await getOwnerForUser(userId);
-  const result = await prisma.userFile.updateMany({ where: { id, ownerId: owner.id }, data: { name } });
-  if (!result.count) throw new ResourceNotFound('File not found.');
   const file = await prisma.userFile.findFirst({ where: { id, ownerId: owner.id } });
   if (!file) throw new ResourceNotFound('File not found.');
-  return { ...file, size: file.size.toString() };
+  return file;
+}
+
+export async function getUserDriveFileContent(userId: string, id: string) {
+  const file = await getOwnedUserFile(userId, id);
+  const response = await googleDriveRequest(userId, `/files/${encodeURIComponent(file.driveFileId)}?alt=media`);
+  return { file, content: Buffer.from(await response.arrayBuffer()) };
+}
+
+export async function getUserDriveFileLink(userId: string, id: string) {
+  const file = await getOwnedUserFile(userId, id);
+  const response = await googleDriveRequest(userId, `/files/${encodeURIComponent(file.driveFileId)}?fields=webViewLink`);
+  const result = await response.json() as { webViewLink?: unknown };
+  if (typeof result.webViewLink !== 'string') throw new ProviderFailureError('Google Drive did not return a file link.');
+  return result.webViewLink;
+}
+
+export async function renameUserFile(userId: string, id: string, name: string) {
+  const owner = await getOwnerForUser(userId);
+  const file = await prisma.userFile.findFirst({ where: { id, ownerId: owner.id } });
+  if (!file) throw new ResourceNotFound('File not found.');
+  await googleDriveRequest(userId, `/files/${encodeURIComponent(file.driveFileId)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name }),
+  });
+  const result = await prisma.userFile.updateMany({ where: { id, ownerId: owner.id }, data: { name } });
+  if (!result.count) throw new ResourceNotFound('File not found.');
+  const updated = await prisma.userFile.findFirst({ where: { id, ownerId: owner.id } });
+  if (!updated) throw new ResourceNotFound('File not found.');
+  return { ...updated, size: updated.size.toString() };
 }
 
 export async function deleteUserFile(userId: string, id: string) {
   const owner = await getOwnerForUser(userId);
+  const file = await prisma.userFile.findFirst({ where: { id, ownerId: owner.id } });
+  if (file) {
+    await googleDriveRequest(userId, `/files/${encodeURIComponent(file.driveFileId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trashed: true }),
+    });
+  }
   const result = await prisma.userFile.deleteMany({ where: { id, ownerId: owner.id } });
   if (!result.count) throw new ResourceNotFound('File not found.');
 }

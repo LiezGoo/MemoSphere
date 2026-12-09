@@ -3,6 +3,7 @@ import request from 'supertest';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const service = vi.hoisted(() => ({
+  classifyDiaryEntryEmotion: vi.fn(),
   createDiaryEntry: vi.fn(),
   deleteDiaryEntry: vi.fn(),
   getDiaryEntry: vi.fn(),
@@ -82,7 +83,11 @@ describe('GET /api/diary/entries', () => {
 describe('POST /api/diary/entries', () => {
   it('creates an entry for the authenticated owner and returns the persisted record', async () => {
     const entry = { id: 'new-entry', title: 'A new memory', originalContent: 'Saved content.' };
-    service.createDiaryEntry.mockResolvedValue(entry);
+    const emotionTask = { id: entry.id, ownerId: 'diary-owner', originalContent: entry.originalContent };
+    service.createDiaryEntry.mockResolvedValue({ entry, emotionTask });
+    service.classifyDiaryEntryEmotion.mockReturnValue(new Promise(() => undefined));
+    const queuedCallbacks: Array<() => void> = [];
+    vi.stubGlobal('setImmediate', (callback: () => void) => { queuedCallbacks.push(callback); return 0; });
 
     const response = await request(app())
       .post('/api/diary/entries')
@@ -96,7 +101,12 @@ describe('POST /api/diary/entries', () => {
       category: 'Reflections',
       inputMethod: 'TEXT',
       photoPublicIds: [],
-    }));
+    }), expect.any(Function));
     expect(response.body.data.entry).toEqual(entry);
+    expect(service.classifyDiaryEntryEmotion).not.toHaveBeenCalled();
+    expect(queuedCallbacks).toHaveLength(1);
+    queuedCallbacks[0]?.();
+    expect(service.classifyDiaryEntryEmotion).toHaveBeenCalledWith(emotionTask);
+    vi.unstubAllGlobals();
   });
 });

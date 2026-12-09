@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import { performance } from 'node:perf_hooks';
 import { resolve } from 'node:path';
 import { environment } from './config/environment.js';
 import { prisma } from './config/prisma.js';
@@ -34,6 +35,10 @@ export function createApp(authService = createAuthService(createAuthRepository(p
 
   application.disable('x-powered-by');
   application.use(assignRequestId);
+  application.use((request, response, next) => {
+    if (request.method === 'POST' && request.path === '/api/diary/entries') response.locals.diaryCreateStartedAt = performance.now();
+    next();
+  });
   application.use((request, response, next) => { if (request.path.endsWith('/forgot-password') || request.path.includes('/reset-password')) response.setHeader('Referrer-Policy', 'no-referrer'); next(); });
   const allowedOrigins = new Set([
     environment.FRONTEND_URL,

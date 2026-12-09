@@ -53,6 +53,8 @@ const environmentSchema = z.object({
   BENEFICIARY_AUTH_SECRET: z.string().min(32).optional(),
   GOOGLE_CLIENT_ID: z.string().trim().min(1).optional(),
   GOOGLE_CLIENT_SECRET: z.string().trim().min(1).optional(),
+  GOOGLE_OAUTH_REDIRECT_URI: z.string().url().optional(),
+  GOOGLE_TOKEN_ENCRYPTION_KEY: z.string().min(32).optional(),
   BENEFICIARY_GOOGLE_LOGIN_ENABLED: z.enum(['true', 'false']).default('false').transform((value) => value === 'true'),
   RESET_TOKEN_ENCRYPTION_KEY: z.string().min(32).optional(),
   RESEND_TEST_RECIPIENT: z.string().trim().email().optional(),

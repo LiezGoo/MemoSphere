@@ -9,10 +9,16 @@ import { ApiError, trustedAccessService } from '@/services/api';
 
 const GOOGLE_CLIENT_ID = (process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '').trim();
 const GOOGLE_ENABLED = GOOGLE_CLIENT_ID.length > 0 && process.env.NEXT_PUBLIC_BENEFICIARY_GOOGLE_LOGIN_ENABLED === 'true';
+declare global {
+  interface Window {
+    google?: { accounts: { oauth2: { initCodeClient(options: { client_id: string; scope: string; ux_mode: 'popup'; callback(response: { code?: string }): void; error_callback?(): void }): { requestCode(): void } } } };
+    __trustedGis?: Promise<void>;
+  }
+}
 function loadGoogleIdentity() {
   if (window.google?.accounts.oauth2.initCodeClient) return Promise.resolve();
   if (window.__trustedGis) return window.__trustedGis;
-  window.__trustedGis = new Promise((resolve, reject) => {
+  window.__trustedGis = new Promise<void>((resolve, reject) => {
     const script = document.createElement('script'); script.src = 'https://accounts.google.com/gsi/client'; script.async = true; script.defer = true;
     script.onload = () => window.google?.accounts.oauth2.initCodeClient ? resolve() : reject(new Error('Google sign-in could not be loaded.'));
     script.onerror = () => reject(new Error('Google sign-in could not be loaded.'));

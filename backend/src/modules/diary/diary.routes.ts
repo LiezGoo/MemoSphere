@@ -1,8 +1,9 @@
 import { Router, type RequestHandler } from 'express';
+import { performance } from 'node:perf_hooks';
 import { RequestValidationError } from '../../exceptions/index.js';
 import { authenticateUser } from '../../middleware/authenticateUser.js';
 import type { AuthService } from '../auth/auth.types.js';
-import { createDiaryEntry, deleteDiaryEntry, getDiaryEntry, listDiaryEntries, setDiaryEntryArchived, setDiaryEntryFavorite, updateDiaryEntry, verifyDiaryEntryChain } from './diary.service.js';
+import { classifyDiaryEntryEmotion, createDiaryEntry, deleteDiaryEntry, getDiaryEntry, listDiaryEntries, setDiaryEntryArchived, setDiaryEntryFavorite, updateDiaryEntry, verifyDiaryEntryChain } from './diary.service.js';
 import { diaryCreateSchema, diaryEmotionSchema, diaryFavoriteSchema, diaryListSchema, diaryUpdateSchema } from './diary.validation.js';
 import { prisma } from '../../config/prisma.js';
 import { getOwnerForUser } from '../../utils/owner.js';
@@ -15,7 +16,44 @@ diaryRouter.get('/entries', async (request, response, next) => {
   try { response.setHeader('Cache-Control', 'private, no-store'); const parsed = diaryListSchema.safeParse(request.query); if (!parsed.success) throw new RequestValidationError(parsed.error.issues[0]?.message ?? 'Invalid diary filters.'); response.json({ success: true, data: await listDiaryEntries(request.authenticatedUserId!, parsed.data) }); } catch (error) { next(error); }
 });
 diaryRouter.post('/entries', async (request, response, next) => {
-  try { const parsed = diaryCreateSchema.safeParse(request.body); if (!parsed.success) throw new RequestValidationError(parsed.error.issues[0]?.message ?? 'Invalid diary entry.'); response.status(201).json({ success: true, data: { entry: await createDiaryEntry(request.authenticatedUserId!, parsed.data) } }); } catch (error) { next(error); }
+  const startedAt = performance.now();
+  const timings: Record<string, number> = {};
+  let validationMs = 0;
+  let serviceMs = 0;
+  let responseSendMs = 0;
+  response.once('finish', () => {
+    const routeMs = Number((performance.now() - startedAt).toFixed(2));
+    console.info(JSON.stringify({
+      event: 'diary.create.performance',
+      status: response.statusCode,
+      authMs: response.locals.diaryCreateAuthMs ?? null,
+      validationMs,
+      serviceMs,
+      ...timings,
+      responseSendMs,
+      routeMs,
+      backendTotalMs: Number((performance.now() - (response.locals.diaryCreateStartedAt ?? startedAt)).toFixed(2)),
+    }));
+  });
+  try {
+    const validationStartedAt = performance.now();
+    const parsed = diaryCreateSchema.safeParse(request.body);
+    validationMs = Number((performance.now() - validationStartedAt).toFixed(2));
+    if (!parsed.success) throw new RequestValidationError(parsed.error.issues[0]?.message ?? 'Invalid diary entry.');
+    const serviceStartedAt = performance.now();
+    let created: Awaited<ReturnType<typeof createDiaryEntry>>;
+    try {
+      created = await createDiaryEntry(request.authenticatedUserId!, parsed.data, (stage, durationMs) => { timings[stage] = durationMs; });
+    } finally {
+      serviceMs = Number((performance.now() - serviceStartedAt).toFixed(2));
+    }
+    const responseStartedAt = performance.now();
+    response.status(201).json({ success: true, data: { entry: created.entry } });
+    responseSendMs = Number((performance.now() - responseStartedAt).toFixed(2));
+    if (created.emotionTask.originalContent) {
+      setImmediate(() => { void classifyDiaryEntryEmotion(created.emotionTask); });
+    }
+  } catch (error) { next(error); }
 });
 diaryRouter.get('/entries/chain/verify', async (request, response, next) => {
   try { response.setHeader('Cache-Control', 'private, no-store'); response.json({ success: true, data: await verifyDiaryEntryChain(request.authenticatedUserId!) }); } catch (error) { next(error); }
