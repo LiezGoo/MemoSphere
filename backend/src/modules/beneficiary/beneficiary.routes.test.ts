@@ -105,7 +105,7 @@ describe('beneficiary invitation delivery', () => {
   });
 
   it('preserves the beneficiary and outbox when delivery fails', async () => {
-    mailer.sendBeneficiaryInvite.mockRejectedValue(new Error('Resend network request failed.'));
+    mailer.sendBeneficiaryInvite.mockRejectedValue(new Error('Gmail SMTP network request failed.'));
     const response = await request(app())
       .post('/api/beneficiaries')
       .set('Cookie', 'alaala_session=session-a')

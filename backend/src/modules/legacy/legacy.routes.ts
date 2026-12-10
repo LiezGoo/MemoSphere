@@ -15,6 +15,7 @@ import { createOutboxEmailToken } from './email-token.js';
 import type { AuthService } from '../auth/auth.types.js';
 import { legacyEntryScopeWhere } from './legacy-access.js';
 import { changeBeneficiaryAccessStatus } from '../beneficiary/beneficiary-access.service.js';
+import { appUrl } from '../../utils/app-url.js';
 
 const idSchema = z.string().min(1).max(191);
 const clean = (value: string) => value.replace(/<[^>]*>/g, '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -35,7 +36,6 @@ const rateRelease = createRateLimiter({ windowMs: 60 * 60 * 1000, max: 5 });
 function parse<T>(schema: z.ZodType<T>, input: unknown): T { const result = schema.safeParse(input); if (!result.success) throw new InputValidationError(result.error.issues[0]?.message ?? 'Invalid request.'); return result.data; }
 function noBody(input: unknown) { parse(z.object({}).strict(), input ?? {}); }
 function hash(value: string) { return createHash('sha256').update(value).digest('hex'); }
-function appUrl(path: string) { return new URL(path, environment.APP_BASE_URL ?? environment.FRONTEND_URL).toString(); }
 function scopeKey(policy: { scopeType: string; scopeCategories: unknown; scopeDateFrom: Date | null; scopeDateTo: Date | null; excludedEntryIds: unknown; entryLinks?: { entryId: string }[]; resources?: { resourceType: string; resourceId: string }[] }) {
   return hash(JSON.stringify([policy.scopeType, policy.scopeCategories, policy.scopeDateFrom?.toISOString() ?? null, policy.scopeDateTo?.toISOString() ?? null, policy.excludedEntryIds, policy.entryLinks?.map((x) => x.entryId).sort() ?? [], policy.resources?.map(({ resourceType, resourceId }) => `${resourceType}:${resourceId}`).sort() ?? []]));
 }
@@ -180,7 +180,7 @@ export function createLegacyRouter(authService: AuthService) {
         const delayMs = error instanceof MailDeliveryError && error.retryAfterMs !== undefined ? error.retryAfterMs : quota ? Math.max(0, Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1) - Date.now()) : 60_000;
         await prisma.emailOutbox.update({ where: { id: outbox.id }, data: { status: permanent ? 'failed' : 'pending', attempts: 1, lastError: safeMessage, nextAttemptAt: new Date(Date.now() + delayMs) } });
         if (permanent && error instanceof MailDeliveryError && error.status === 422) await createNotification({ userId: owner.userId, type: 'SECURITY', title: 'Email address could not receive an invitation', body: 'The invitation email could not be delivered because the address is invalid. Update it to try again.', link: '/legacy-policy', dedupeKey: `mail-invalid-address:${outbox.id}` });
-        if (quota) await createNotification({ userId: owner.userId, type: 'SECURITY', title: 'Email sending paused for today', body: 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', link: '/legacy-policy', dedupeKey: `resend-daily-limit:${new Date().toISOString().slice(0, 10)}:${owner.userId}` });
+        if (quota) await createNotification({ userId: owner.userId, type: 'SECURITY', title: 'Email sending paused for today', body: 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', link: '/legacy-policy', dedupeKey: `mail-daily-limit:${new Date().toISOString().slice(0, 10)}:${owner.userId}` });
         next(new ServiceUnavailableError('The beneficiary was saved, but the invitation email could not be sent. Please retry.'));
       }
     } catch (e) { next(e); }
@@ -218,7 +218,7 @@ export function createLegacyRouter(authService: AuthService) {
         const delayMs = error instanceof MailDeliveryError && error.retryAfterMs !== undefined ? error.retryAfterMs : quota ? Math.max(0, Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1) - Date.now()) : 60_000;
         await prisma.emailOutbox.update({ where: { id: outbox.id }, data: { status: permanent ? 'failed' : 'pending', attempts: 1, lastError: safeMessage, nextAttemptAt: new Date(Date.now() + delayMs) } });
         if (permanent && error instanceof MailDeliveryError && error.status === 422) await createNotification({ userId: owner.userId, type: 'SECURITY', title: 'Email address could not receive an invitation', body: 'The invitation email could not be delivered because the address is invalid. Update it to try again.', link: '/legacy-policy', dedupeKey: `mail-invalid-address:${outbox.id}` });
-        if (quota) await createNotification({ userId: owner.userId, type: 'SECURITY', title: 'Email sending paused for today', body: 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', link: '/legacy-policy', dedupeKey: `resend-daily-limit:${new Date().toISOString().slice(0, 10)}:${owner.userId}` });
+        if (quota) await createNotification({ userId: owner.userId, type: 'SECURITY', title: 'Email sending paused for today', body: 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', link: '/legacy-policy', dedupeKey: `mail-daily-limit:${new Date().toISOString().slice(0, 10)}:${owner.userId}` });
         throw new ServiceUnavailableError('The invitation could not be sent. Please retry.');
       }
       await audit(owner.id, null, 'owner', req.authenticatedUserId, 'BENEFICIARY_INVITE_RESENT', req, { beneficiaryId: beneficiary.id });

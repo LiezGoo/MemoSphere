@@ -29,6 +29,7 @@ import { createFilesRouter } from './modules/files/files.routes.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { assignRequestId } from './middleware/requestId.js';
 import { runLegacyJob, verifyCronSecret } from './modules/legacy/legacy-jobs.js';
+import { createTestEmailRouter } from './modules/test-email.routes.js';
 
 export function createApp(authService = createAuthService(createAuthRepository(prisma))) {
   const application = express();
@@ -85,6 +86,7 @@ export function createApp(authService = createAuthService(createAuthRepository(p
     const result = await runLegacyJob();
     response.json({ success: true, data: result });
   });
+  application.use('/api/internal/test-email', createTestEmailRouter());
   application.use(errorHandler);
   return application;
 }

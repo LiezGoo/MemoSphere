@@ -23,7 +23,7 @@ Feature availability depends on optional provider configuration. Face login addi
 | Backend | Express 5, TypeScript, Zod |
 | Data | MySQL, Prisma 6 |
 | AI / speech | Google Gemini (`@google/genai`), Groq API for Whisper transcription |
-| Media / messaging | Cloudinary, Resend (optional Brevo compatibility and log modes) |
+| Media / messaging | Cloudinary, Gmail SMTP (optional Brevo, SMTP, and log modes) |
 | External browser integration | Google OAuth client ID for Drive; YouTube references/embeds |
 | Scheduled calls | GitHub Actions calls the internal release-job endpoint |
 
@@ -36,7 +36,7 @@ flowchart LR
   API --> Gemini[Gemini API]
   API --> Groq[Groq transcription API]
   API --> Cloudinary[Cloudinary]
-  API --> Mail[Resend or Brevo]
+  API --> Mail[Gmail SMTP or configured provider]
   API --> Google[Google Drive OAuth and Drive API]
   Browser --> YouTube[YouTube embeds]
   Actions[GitHub Actions schedule] -->|POST /api/internal/jobs/run| API
@@ -120,7 +120,7 @@ Run each command in a separate terminal. Frontend defaults to Next.js port 3000;
 | `NODE_ENV` | Backend | `development` by default; controls production behavior. |
 | `BACKEND_PORT` / `PORT` | Backend | API port; defaults to 4000. `PORT` takes precedence. |
 | `FRONTEND_URL` | Backend | Allowed frontend origin; defaults to `http://localhost:3000`. |
-| `APP_BASE_URL` | Backend | Optional base URL for generated email links; otherwise uses `FRONTEND_URL`. |
+| `APP_URL` | Backend | Public application URL used in email links. Required in production; local development may use `http://localhost:3000`. |
 | `DATABASE_URL` | Backend / Prisma | MySQL connection URL; required to start. |
 | `LOCAL_DATABASE_URL` | Backend | Optional non-production override for `DATABASE_URL`. |
 | `AUTH_COOKIE_SAMESITE` | Backend | `lax`, `strict`, or `none`; defaults to `lax` outside production and `none` in production. |
@@ -131,17 +131,19 @@ Run each command in a separate terminal. Frontend defaults to Next.js port 3000;
 | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Backend | Optional signed photo upload configuration. Keep the API secret server-side. |
 | `FACE_TEMPLATE_KEY` | Backend | Optional base64-encoded 32-byte encryption key required for face login enrollment/verification. |
 | `FACE_MATCH_THRESHOLD` | Backend | Face match threshold; defaults to 0.52, allowed 0.1–1. |
-| `MAIL_PROVIDER` | Backend | `resend` (schema default), `brevo`, `smtp`, or `log`. Use Resend or Brevo for hosted HTTP delivery, SMTP (such as Gmail app password) for localhost or hosts that allow outbound SMTP, and `log` to suppress delivery. |
+| `MAIL_PROVIDER` | Backend | `gmail` (default), `brevo`, `smtp`, or `log`. The old `resend` value is accepted as a migration alias for Gmail. |
 | `MAIL_MODE` | Backend | `log` (default) or `send`. |
-| `RESEND_API_KEY`, `MAIL_FROM` | Backend | Required for configured Resend sending. |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | Backend | Gmail account and 16-character App Password used by Gmail SMTP. |
 | `BREVO_API_KEY`, `MAIL_FROM_EMAIL`, `MAIL_FROM_NAME` | Backend | Brevo configuration; sender name defaults to MemoSphere. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Backend | Required for SMTP; use an app password for Gmail. Hosted platforms may block outbound SMTP ports; use an HTTP API provider there. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS` | Backend | Optional separate SMTP provider configuration. |
 | `CRON_SECRET` | Backend / GitHub Actions | Optional secret used to authorize the internal job endpoint; workflow expects repository secret. |
 | `NEXT_PUBLIC_API_BASE_URL` | Frontend | Public backend origin for direct media URLs; use `http://localhost:4000` only for local development. |
 | `BACKEND_URL` | Frontend server | Backend origin used by Next rewrites and middleware; takes precedence over `NEXT_PUBLIC_API_BASE_URL`. |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Backend | Google OAuth web application credentials. Keep the secret on the backend only. |
 | `GOOGLE_OAUTH_REDIRECT_URI` | Backend | Exact OAuth callback page; locally defaults to `http://localhost:3000/google-drive/callback`, required in production. |
 | `GOOGLE_TOKEN_ENCRYPTION_KEY` | Backend | Stable secret with at least 32 random characters used to encrypt stored Drive tokens. Changing it makes existing connections unreadable; users must reconnect. |
+
+The internal mail test endpoint is `POST /api/internal/test-email` with JSON `{"to":"recipient@example.com"}` and the `x-cron-secret` header. It is protected by `CRON_SECRET`; it sends a real test email through the configured Gmail account.
 
 Legacy `AI_PROVIDER_API_KEY`, `AI_MODEL_ID`, and `AI_TRANSCRIPTION_*` entries in earlier examples are not read by active request paths; use Gemini and Groq variables above. No credentials belong in this README.
 

@@ -1,7 +1,7 @@
 import express from 'express';
 import { createDecipheriv, createHash } from 'node:crypto';
 import request from 'supertest';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const db = vi.hoisted(() => ({
   userFindUnique: vi.fn(), tokenFindUnique: vi.fn(), tokenUpdateMany: vi.fn(), tokenCreate: vi.fn(), tokenDeleteMany: vi.fn(),
@@ -21,6 +21,7 @@ import { environment } from '../../config/environment.js';
 
 const app = () => express().use(express.json()).use(createPasswordResetRouter());
 const user = { id: 'user-1', fullName: 'Sample User', email: 'sample@example.test', passwordHash: 'existing-hash', owner: { id: 'owner-1' } };
+const originalUrls = { appUrl: environment.APP_URL, appBaseUrl: environment.APP_BASE_URL, frontendUrl: environment.FRONTEND_URL };
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -37,9 +38,16 @@ beforeEach(() => {
   }));
 });
 
+afterEach(() => {
+  environment.APP_URL = originalUrls.appUrl;
+  environment.APP_BASE_URL = originalUrls.appBaseUrl;
+  environment.FRONTEND_URL = originalUrls.frontendUrl;
+});
+
 describe('password reset routes', () => {
   it('returns the same neutral response for known and unknown emails and stores only a token hash', async () => {
     environment.RESET_TOKEN_ENCRYPTION_KEY = 'test-reset-encryption-key-at-least-32-characters';
+    environment.APP_URL = 'https://memo.example.test';
     environment.APP_BASE_URL = undefined;
     environment.FRONTEND_URL = 'http://localhost:3000';
     db.userFindUnique.mockResolvedValueOnce(user).mockResolvedValueOnce(null);
@@ -58,7 +66,7 @@ describe('password reset routes', () => {
     const decipher = createDecipheriv('aes-256-gcm', createHash('sha256').update(environment.RESET_TOKEN_ENCRYPTION_KEY!).digest(), Buffer.from(iv!, 'hex'));
     decipher.setAuthTag(Buffer.from(tag!, 'hex'));
     const link = Buffer.concat([decipher.update(Buffer.from(data!, 'hex')), decipher.final()]).toString();
-    expect(link).toMatch(/^http:\/\/localhost:3000\/reset-password#token=/);
+    expect(link).toMatch(/^https:\/\/memo\.example\.test\/reset-password#token=/);
     expect(link).not.toContain('attacker.example');
   });
 

@@ -9,6 +9,7 @@ import { hashPassword, verifyPassword } from '../../utils/password.js';
 import { createNotification } from '../../utils/notifications.js';
 import { runLegacyJob } from '../legacy/legacy-jobs.js';
 import { forgotPasswordSchema, resetPasswordSchema } from './auth.validation.js';
+import { appUrl } from '../../utils/app-url.js';
 
 const digest = (s: string) => createHash('sha256').update(s).digest('hex');
 const genericMessage = 'If an account exists for that email, we\'ve sent a link. It expires in 30 minutes.';
@@ -39,8 +40,7 @@ export function createPasswordResetRouter() {
           await prisma.passwordResetToken.create({ data: { userId: user.id, tokenHash: digest(token), expiresAt, requestIpHash: req.ip ? digest(req.ip) : null } });
           stage = 'token_saved';
           console.info(JSON.stringify({ level: 'info', event: 'password_reset_token_saved', requestId }));
-          const base = environment.APP_BASE_URL ?? environment.FRONTEND_URL;
-          const resetUrl = `${base.replace(/\/$/, '')}/reset-password#token=${encodeURIComponent(token)}`;
+          const resetUrl = appUrl(`/reset-password#token=${encodeURIComponent(token)}`);
           const key = environment.RESET_TOKEN_ENCRYPTION_KEY;
           if (!key) throw new Error('Password reset encryption key is not configured.');
           const iv = randomBytes(12);
@@ -58,7 +58,8 @@ export function createPasswordResetRouter() {
         }
       } catch (error) {
         if (error instanceof InputValidationError) throw error;
-        console.error(JSON.stringify({ level: 'error', event: 'password_reset_request_failed', requestId, stage, errorName: error instanceof Error ? error.name : typeof error }));
+        const errorCode = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+        console.error(JSON.stringify({ level: 'error', event: 'password_reset_request_failed', requestId, stage, errorName: error instanceof Error ? error.name : typeof error, errorMessage: error instanceof Error ? error.message : String(error), errorCode }));
       }
       const remaining = 250 - (Date.now() - started);
       if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));

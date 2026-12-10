@@ -1,5 +1,7 @@
 import { environment } from '../../config/environment.js';
 import nodemailer from 'nodemailer';
+import { sendMail } from '../../utils/mailer.js';
+import { appUrl } from '../../utils/app-url.js';
 
 export type LegacyMailResult = { sent: boolean };
 export type LegacyMailTemplate = 'invitation' | 'owner_warning' | 'release' | 'owner_confirmation' | 'password_reset' | 'trusted_access';
@@ -26,14 +28,9 @@ export class MailDeliveryError extends Error {
 }
 
 export function validateMailConfiguration(config = environment) {
-  if (config.MAIL_PROVIDER === 'resend') {
-    const missing = [!config.RESEND_API_KEY?.trim() ? 'RESEND_API_KEY' : '', !config.MAIL_FROM?.trim() ? 'MAIL_FROM' : ''].filter(Boolean);
-    if (missing.length) throw new Error(`MAIL_PROVIDER=resend requires ${missing.join(' and ')} to be configured.`);
-    const sender = config.MAIL_FROM!.trim();
-    if (/[\r\n]/.test(sender)) throw new Error('MAIL_FROM must be a valid email address or display-name sender.');
-    const match = /^(?:[^<>]*<([^<>]+)>|([^<>]+))$/.exec(sender);
-    const address = (match?.[1] ?? match?.[2] ?? '').trim();
-    if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(address)) throw new Error('MAIL_FROM must be a valid email address or display-name sender.');
+  if (config.MAIL_PROVIDER === 'gmail') {
+    const missing = [!config.GMAIL_USER?.trim() ? 'GMAIL_USER' : '', !config.GMAIL_APP_PASSWORD?.trim() ? 'GMAIL_APP_PASSWORD' : ''].filter(Boolean);
+    if (missing.length) throw new Error(`MAIL_PROVIDER=gmail requires ${missing.join(' and ')} to be configured.`);
   }
   if (config.MAIL_PROVIDER === 'brevo' && (!config.BREVO_API_KEY || !config.MAIL_FROM_EMAIL)) throw new Error('MAIL_PROVIDER=brevo requires BREVO_API_KEY and MAIL_FROM_EMAIL to be configured.');
   if (config.MAIL_PROVIDER === 'smtp') {
@@ -103,10 +100,6 @@ function escapeHtml(value: string) {
   return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-function appUrl(path: string) {
-  return new URL(path, environment.APP_BASE_URL ?? environment.FRONTEND_URL).toString();
-}
-
 function render(input: LegacyMailInput) {
   const safeBody = escapeHtml(input.body);
   const action = input.actionUrl
@@ -123,10 +116,6 @@ function render(input: LegacyMailInput) {
 
 export const legacyMailer: LegacyMailer = {
   async send(input) {
-    if (environment.MAIL_MODE !== 'log' && environment.MAIL_PROVIDER === 'resend' && environment.MAIL_FROM?.toLowerCase().includes('resend.dev') && input.email.toLowerCase() !== environment.RESEND_TEST_RECIPIENT?.toLowerCase()) {
-      console.info('Skipped Resend test-mode email: recipient is not RESEND_TEST_RECIPIENT.');
-      return { sent: false };
-    }
     if (environment.MAIL_MODE === 'log') {
       console.info(JSON.stringify({ level: 'info', event: 'mail_request_skipped', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', reason: 'MAIL_MODE_LOG' }));
       const rendered = render(input);
@@ -141,6 +130,17 @@ export const legacyMailer: LegacyMailer = {
     }
     validateMailConfiguration();
     const rendered = render(input);
+    if (environment.MAIL_PROVIDER === 'gmail') {
+      console.info(JSON.stringify({ level: 'info', event: 'mail_request_initiated', provider: 'gmail', requestId: input.requestId ?? 'unassigned', template: input.template }));
+      try {
+        await sendMail({ to: input.email, subject: input.subject, html: rendered.html, text: rendered.text, ...(input.replyTo ? { replyTo: input.replyTo } : {}) });
+        return { sent: true };
+      } catch (error) {
+        const mapped = mapSmtpError(error);
+        console.error(JSON.stringify({ level: 'error', event: 'mail_request_failed', provider: 'gmail', requestId: input.requestId ?? 'unassigned', reason: mapped.status === 401 ? 'authentication' : mapped.status === 422 ? 'recipient_rejected' : 'provider_unavailable' }));
+        throw mapped;
+      }
+    }
     if (environment.MAIL_PROVIDER === 'smtp') {
       console.info(JSON.stringify({ level: 'info', event: 'mail_request_initiated', provider: 'smtp', requestId: input.requestId ?? 'unassigned', template: input.template }));
       try {
@@ -165,16 +165,9 @@ export const legacyMailer: LegacyMailer = {
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 15_000);
       try {
-        const resend = environment.MAIL_PROVIDER === 'resend';
-        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-        if (resend) {
-          headers.Authorization = `Bearer ${environment.RESEND_API_KEY}`;
-          if (input.idempotencyKey) headers['Idempotency-Key'] = input.idempotencyKey;
-        } else headers['api-key'] = environment.BREVO_API_KEY!;
-        const body = resend
-          ? { from: environment.MAIL_FROM, to: [input.email], subject: input.subject, html: rendered.html, text: rendered.text, ...(input.replyTo ? { reply_to: input.replyTo } : {}) }
-          : { sender: { email: environment.MAIL_FROM_EMAIL, name: environment.MAIL_FROM_NAME }, to: [{ email: input.email }], subject: input.subject, htmlContent: rendered.html, textContent: rendered.text };
-        response = await fetch(resend ? 'https://api.resend.com/emails' : 'https://api.brevo.com/v3/smtp/email', { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+        const headers: Record<string, string> = { 'Content-Type': 'application/json', 'api-key': environment.BREVO_API_KEY! };
+        const body = { sender: { email: environment.MAIL_FROM_EMAIL, name: environment.MAIL_FROM_NAME }, to: [{ email: input.email }], subject: input.subject, htmlContent: rendered.html, textContent: rendered.text };
+        response = await fetch('https://api.brevo.com/v3/smtp/email', { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
       } finally {
         clearTimeout(timeout);
       }
@@ -187,26 +180,11 @@ export const legacyMailer: LegacyMailer = {
       throw new MailDeliveryError(`${environment.MAIL_PROVIDER} network request failed.`, 'transient');
     }
     const providerDiagnostic = response.ok ? '' : await safeProviderDiagnostic(response);
-    const providerId = response.ok && environment.MAIL_PROVIDER === 'resend'
-      ? (await response.clone().json().catch(() => undefined) as { id?: unknown } | undefined)?.id
-      : undefined;
-    console.info(JSON.stringify({ level: 'info', event: 'mail_response_received', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', status: response.status, ok: response.ok, ...(typeof providerId === 'string' ? { providerMessageId: providerId } : {}), ...(providerDiagnostic ? { providerError: providerDiagnostic } : {}) }));
+    console.info(JSON.stringify({ level: 'info', event: 'mail_response_received', provider: environment.MAIL_PROVIDER, requestId: input.requestId ?? 'unassigned', status: response.status, ok: response.ok, ...(providerDiagnostic ? { providerError: providerDiagnostic } : {}) }));
     if (!response.ok) {
-      if (environment.MAIL_PROVIDER === 'resend') {
-        if (response.status === 401 || response.status === 403) throw new MailDeliveryError(`Resend rejected the API key, sender domain, or test-mode recipient${providerDiagnostic ? `: ${providerDiagnostic}` : '; check provider configuration.'}`, 'permanent', undefined, response.status);
-        if (response.status === 422) throw new MailDeliveryError(`Resend rejected the recipient address${providerDiagnostic ? `: ${providerDiagnostic}` : '.'}`, 'permanent', undefined, response.status);
-        if (response.status === 429) {
-          let quota = false;
-          try { const result = await response.clone().json() as { name?: unknown; message?: unknown }; const diagnostic = `${String(result.name ?? '')} ${String(result.message ?? '')}`.toLowerCase(); quota = /daily[_\s-]*(?:quota|limit)|quota[_\s-]*(?:exceeded|reached)|email[_\s-]*limit/.test(diagnostic) || (diagnostic.includes('daily') && diagnostic.includes('sending limit')); } catch { /* Do not log provider response content. */ }
-          if (quota) throw new MailDeliveryError('Resend daily sending quota reached.', 'quota', retryAfterMilliseconds(response.headers.get('retry-after')), response.status);
-          throw new MailDeliveryError('Resend is temporarily rate-limited.', 'rate_limit', retryAfterMilliseconds(response.headers.get('retry-after')), response.status);
-        }
-        if (response.status >= 500) throw new MailDeliveryError(`Resend request failed with status ${response.status}.`, 'transient', undefined, response.status);
-      } else {
-        if (response.status === 401 || response.status === 403 || response.status === 422) throw new MailDeliveryError(`Brevo rejected the request with status ${response.status}.`, 'permanent', undefined, response.status);
-        if (response.status === 429) throw new MailDeliveryError('Brevo is temporarily rate-limited.', 'rate_limit', retryAfterMilliseconds(response.headers.get('retry-after')), response.status);
-        if (response.status >= 500) throw new MailDeliveryError(`Brevo request failed with status ${response.status}.`, 'transient', undefined, response.status);
-      }
+      if (response.status === 401 || response.status === 403 || response.status === 422) throw new MailDeliveryError(`Brevo rejected the request with status ${response.status}.`, 'permanent', undefined, response.status);
+      if (response.status === 429) throw new MailDeliveryError('Brevo is temporarily rate-limited.', 'rate_limit', retryAfterMilliseconds(response.headers.get('retry-after')), response.status);
+      if (response.status >= 500) throw new MailDeliveryError(`Brevo request failed with status ${response.status}.`, 'transient', undefined, response.status);
       throw new MailDeliveryError(`${environment.MAIL_PROVIDER} request failed with status ${response.status}.`, 'transient', undefined, response.status);
     }
     return { sent: true };

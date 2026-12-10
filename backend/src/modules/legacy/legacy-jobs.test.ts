@@ -28,7 +28,7 @@ const original = { provider: environment.MAIL_PROVIDER, mode: environment.MAIL_M
 const now = new Date('2026-11-21T12:00:00.000Z');
 
 function pending(id: string, template: string, payload: Record<string, unknown> = {}) {
-  return { id, template, payload, toEmail: 'delivered@resend.dev', idempotencyKey: `key-${id}`, attempts: 0, createdAt: new Date('2026-11-21T10:00:00.000Z') };
+  return { id, template, payload, toEmail: 'delivered@example.test', idempotencyKey: `key-${id}`, attempts: 0, createdAt: new Date('2026-11-21T10:00:00.000Z') };
 }
 function setPendingRows(rows: ReturnType<typeof pending>[]) {
   mocks.outboxFindMany.mockImplementation((query: { where: { id?: string; template: string | { notIn: string[] } } }) => Promise.resolve(rows.filter((row) => (!query.where.id || row.id === query.where.id) && (typeof query.where.template === 'string' ? row.template === query.where.template : !query.where.template.notIn.includes(row.template)))));
@@ -36,7 +36,7 @@ function setPendingRows(rows: ReturnType<typeof pending>[]) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  environment.MAIL_PROVIDER = 'resend';
+  environment.MAIL_PROVIDER = 'gmail';
   environment.MAIL_MODE = 'send';
   mocks.policyFindMany.mockResolvedValue([]);
   mocks.policyFindUnique.mockResolvedValue(null);
@@ -59,7 +59,7 @@ afterEach(() => {
   environment.MAIL_MODE = original.mode;
 });
 
-describe('legacy email outbox Resend behavior', () => {
+describe('legacy email outbox behavior', () => {
   it('dispatches only the requested outbox record for a local password-reset send', async () => {
     const first = pending('outbox-a', 'invitation', { beneficiaryId: 'beneficiary-a', beneficiaryName: 'A', ownerName: 'Owner' });
     const target = pending('outbox-target', 'invitation', { beneficiaryId: 'beneficiary-b', beneficiaryName: 'B', ownerName: 'Owner' });
@@ -70,23 +70,10 @@ describe('legacy email outbox Resend behavior', () => {
     expect(mocks.policyFindMany).not.toHaveBeenCalled();
   });
 
-  it('leaves pending notices queued and notifies owners when the daily quota is already reached', async () => {
-    setPendingRows([pending('outbox-a', 'release', { policyId: 'policy-a' }), pending('outbox-b', 'invitation', { beneficiaryId: 'beneficiary-b' })]);
-    mocks.outboxCount.mockResolvedValue(100);
-    mocks.policyFindUnique.mockResolvedValue({ owner: { userId: 'owner-user' } });
-    await runLegacyJob(now);
-    expect(mocks.sendRelease).not.toHaveBeenCalled();
-    expect(mocks.sendInvite).not.toHaveBeenCalled();
-    expect(mocks.outboxUpdate).toHaveBeenCalledTimes(2);
-    expect(mocks.outboxUpdate).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'outbox-a' }, data: { nextAttemptAt: new Date('2026-11-22T00:00:00.000Z') } }));
-    expect(mocks.notification).toHaveBeenCalled();
-  });
-
   it('stops at a quota response, leaves the remaining items pending, and notifies the owner', async () => {
-    mocks.outboxCount.mockResolvedValue(99);
     setPendingRows([pending('outbox-a', 'release', { policyId: 'policy-a' }), pending('outbox-b', 'owner_warning', { policyId: 'policy-a' })]);
     mocks.policyFindUnique.mockResolvedValue({ id: 'policy-a', status: 'RELEASED', releasedAt: now, beneficiary: { status: 'VERIFIED' }, owner: { userId: 'owner-user', displayName: 'Owner', user: { email: 'owner@example.test' } } });
-    mocks.sendRelease.mockRejectedValue(new MailDeliveryError('Resend daily sending quota reached.', 'quota', undefined, 429));
+    mocks.sendRelease.mockRejectedValue(new MailDeliveryError('Mail provider daily sending quota reached.', 'quota', undefined, 429));
     await runLegacyJob(now);
     expect(mocks.sendRelease).toHaveBeenCalledTimes(1);
     expect(mocks.sendWarning).not.toHaveBeenCalled();
@@ -111,7 +98,7 @@ describe('legacy email outbox Resend behavior', () => {
     warning.createdAt = new Date('2026-11-20T10:00:00.000Z');
     invite.createdAt = new Date('2026-11-20T11:00:00.000Z');
     setPendingRows([warning, invite, release]);
-    const policy = { id: 'policy-a', status: 'RELEASED', releasedAt: now, beneficiary: { id: 'ben-a', status: 'VERIFIED', fullName: 'Beneficiary' }, owner: { userId: 'owner-user', displayName: 'Owner', user: { email: 'delivered@resend.dev' } } };
+    const policy = { id: 'policy-a', status: 'RELEASED', releasedAt: now, beneficiary: { id: 'ben-a', status: 'VERIFIED', fullName: 'Beneficiary' }, owner: { userId: 'owner-user', displayName: 'Owner', user: { email: 'delivered@example.test' } } };
     mocks.policyFindUnique.mockResolvedValue(policy);
     const sent: string[] = [];
     mocks.sendRelease.mockImplementation(async () => { sent.push('release'); return { sent: true }; });

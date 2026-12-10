@@ -7,35 +7,41 @@ import { legacyMailer, MailDeliveryError, validateMailConfiguration } from './le
 const original = {
   mailMode: environment.MAIL_MODE,
   mailProvider: environment.MAIL_PROVIDER,
-  resendApiKey: environment.RESEND_API_KEY,
-  mailFrom: environment.MAIL_FROM,
+  gmailUser: environment.GMAIL_USER,
+  gmailPassword: environment.GMAIL_APP_PASSWORD,
   smtpHost: environment.SMTP_HOST,
   smtpPort: environment.SMTP_PORT,
   smtpSecure: environment.SMTP_SECURE,
   smtpUser: environment.SMTP_USER,
   smtpPass: environment.SMTP_PASS,
+  processGmailUser: process.env.GMAIL_USER,
+  processGmailPassword: process.env.GMAIL_APP_PASSWORD,
 };
-const delivered = 'delivered@resend.dev';
-const bounced = 'bounced@resend.dev';
-const response = (status: number, body: unknown = { id: 'email-test' }, headers?: HeadersInit) => new Response(JSON.stringify(body), { status, headers });
-
-function useResend() {
+const delivered = 'delivered@example.test';
+function useGmail() {
   environment.MAIL_MODE = 'send';
-  environment.MAIL_PROVIDER = 'resend';
-  environment.RESEND_API_KEY = 'test-resend-key';
-  environment.MAIL_FROM = 'MemoSphere <no-reply@example.test>';
+  environment.MAIL_PROVIDER = 'gmail';
+  environment.GMAIL_USER = 'mailer@example.test';
+  environment.GMAIL_APP_PASSWORD = 'not-for-logs';
+  process.env.GMAIL_USER = 'mailer@example.test';
+  process.env.GMAIL_APP_PASSWORD = 'not-for-logs';
+  smtpMocks.createTransport.mockReturnValue({ sendMail: smtpMocks.sendMail });
 }
 
 afterEach(() => {
   environment.MAIL_MODE = original.mailMode;
   environment.MAIL_PROVIDER = original.mailProvider;
-  environment.RESEND_API_KEY = original.resendApiKey;
-  environment.MAIL_FROM = original.mailFrom;
+  environment.GMAIL_USER = original.gmailUser;
+  environment.GMAIL_APP_PASSWORD = original.gmailPassword;
   environment.SMTP_HOST = original.smtpHost;
   environment.SMTP_PORT = original.smtpPort;
   environment.SMTP_SECURE = original.smtpSecure;
   environment.SMTP_USER = original.smtpUser;
   environment.SMTP_PASS = original.smtpPass;
+  if (original.processGmailUser === undefined) delete process.env.GMAIL_USER;
+  else process.env.GMAIL_USER = original.processGmailUser;
+  if (original.processGmailPassword === undefined) delete process.env.GMAIL_APP_PASSWORD;
+  else process.env.GMAIL_APP_PASSWORD = original.processGmailPassword;
   smtpMocks.sendMail.mockReset();
   smtpMocks.createTransport.mockReset();
   vi.unstubAllGlobals();
@@ -61,14 +67,6 @@ describe('SMTP mail provider', () => {
     await expect(legacyMailer.send(input)).resolves.toEqual({ sent: true });
     expect(smtpMocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({ pool: true, connectionTimeout: 10_000, socketTimeout: 10_000, auth: { user: 'mailer@example.test', pass: 'not-for-logs' } }));
     expect(smtpMocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({ to: input.email, subject: input.subject, text: expect.stringContaining('Welcome') }));
-  });
-
-  it('does not apply the Resend test-recipient guard to SMTP', async () => {
-    useSmtp();
-    environment.MAIL_FROM = 'no-reply@resend.dev';
-    environment.RESEND_TEST_RECIPIENT = 'only-this@example.test';
-    smtpMocks.sendMail.mockResolvedValue({});
-    await expect(legacyMailer.send(input)).resolves.toEqual({ sent: true });
   });
 
   it('requires all SMTP settings at startup and names missing variables only', () => {
@@ -106,70 +104,41 @@ describe('SMTP mail provider', () => {
   });
 });
 
-describe('Resend mail provider', () => {
-  it('sends HTTPS API payload with authorization, recipient array, reply-to and outbox idempotency key', async () => {
-    useResend();
-    const fetchMock = vi.fn().mockResolvedValue(response(200));
-    vi.stubGlobal('fetch', fetchMock);
-    const result = await legacyMailer.send({ template: 'invitation', email: delivered, subject: 'A MemoSphere invitation', preheader: 'Preview', heading: 'Invitation', body: 'No diary content.', replyTo: 'help@example.test', idempotencyKey: 'outbox-test-key' });
-    expect(result).toEqual({ sent: true });
-    expect(fetchMock).toHaveBeenCalledWith('https://api.resend.com/emails', expect.objectContaining({ method: 'POST' }));
-    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(request.headers).toMatchObject({ Authorization: 'Bearer test-resend-key', 'Idempotency-Key': 'outbox-test-key' });
-    expect(JSON.parse(String(request.body))).toMatchObject({ from: 'MemoSphere <no-reply@example.test>', to: [delivered], subject: 'A MemoSphere invitation', reply_to: 'help@example.test' });
-  });
+describe('Gmail mail provider', () => {
+  const input = { template: 'invitation' as const, email: delivered, subject: 'Invite', preheader: '', heading: 'Invite', body: 'Welcome', idempotencyKey: 'outbox-1' };
 
-  it.each([
-    [401, 'invalid key'],
-    [403, 'unverified domain or test recipient'],
-    [422, 'invalid address'],
-  ])('classifies %s as a permanent provider failure (%s)', async (status) => {
-    useResend();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(status)));
-    await expect(legacyMailer.send({ template: 'invitation', email: bounced, subject: 'Test', preheader: '', heading: 'Test', body: 'Test' })).rejects.toMatchObject({ name: 'MailDeliveryError', kind: 'permanent', status });
-  });
-
-  it('honors Retry-After for 429 and then succeeds on retry', async () => {
-    useResend();
-    const fetchMock = vi.fn().mockResolvedValueOnce(response(429, { name: 'rate_limit_exceeded' }, { 'retry-after': '3' })).mockResolvedValueOnce(response(200));
-    vi.stubGlobal('fetch', fetchMock);
-    const input = { template: 'invitation' as const, email: delivered, subject: 'Test', preheader: '', heading: 'Test', body: 'Test', idempotencyKey: 'retry-key' };
-    await expect(legacyMailer.send(input)).rejects.toMatchObject({ kind: 'rate_limit', retryAfterMs: 3000 });
+  it('sends rendered mail through the shared Gmail transport', async () => {
+    useGmail();
+    smtpMocks.sendMail.mockResolvedValue({ messageId: 'message-1' });
     await expect(legacyMailer.send(input)).resolves.toEqual({ sent: true });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(smtpMocks.createTransport).toHaveBeenCalledWith(expect.objectContaining({
+      host: 'smtp.gmail.com', port: 587, secure: false, auth: { user: 'mailer@example.test', pass: 'not-for-logs' },
+    }));
+    expect(smtpMocks.sendMail).toHaveBeenCalledWith(expect.objectContaining({
+      from: '"MemoSphere" <mailer@example.test>', to: delivered, subject: input.subject, text: expect.stringContaining('Welcome'),
+    }));
   });
 
-  it('reuses the exact idempotency key after a transient retry', async () => {
-    useResend();
-    const fetchMock = vi.fn().mockResolvedValueOnce(response(503)).mockResolvedValueOnce(response(200));
-    vi.stubGlobal('fetch', fetchMock);
-    const input = { template: 'release' as const, email: delivered, subject: 'Test', preheader: '', heading: 'Test', body: 'Test', idempotencyKey: 'release/outbox-123' };
-    await expect(legacyMailer.send(input)).rejects.toMatchObject({ kind: 'transient' });
-    await legacyMailer.send(input);
-    expect((fetchMock.mock.calls[0]?.[1] as RequestInit).headers).toMatchObject({ 'Idempotency-Key': 'release/outbox-123' });
-    expect((fetchMock.mock.calls[1]?.[1] as RequestInit).headers).toMatchObject({ 'Idempotency-Key': 'release/outbox-123' });
+  it('requires Gmail credentials and does not expose their values', () => {
+    expect(() => validateMailConfiguration({ ...environment, MAIL_PROVIDER: 'gmail', GMAIL_USER: undefined, GMAIL_APP_PASSWORD: undefined })).toThrow('GMAIL_USER and GMAIL_APP_PASSWORD');
   });
 
-  it('classifies the daily quota as a pause signal', async () => {
-    useResend();
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(response(429, { name: 'daily_quota_exceeded', message: 'Daily sending limit reached.' })));
-    await expect(legacyMailer.send({ template: 'release', email: delivered, subject: 'Test', preheader: '', heading: 'Test', body: 'Test' })).rejects.toMatchObject({ kind: 'quota', status: 429 });
+  it('logs the real transport error and rethrows a safe delivery failure', async () => {
+    useGmail();
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    smtpMocks.sendMail.mockRejectedValue(Object.assign(new Error('authentication failed'), { code: 'EAUTH' }));
+    await expect(legacyMailer.send(input)).rejects.toMatchObject({ kind: 'permanent', status: 401 });
+    expect(log.mock.calls.flat().join(' ')).toContain('authentication failed');
+    expect(log.mock.calls.flat().join(' ')).toContain('EAUTH');
   });
 
-  it('validates required Resend settings without exposing values', () => {
-    expect(() => validateMailConfiguration({ ...environment, MAIL_PROVIDER: 'resend', RESEND_API_KEY: '', MAIL_FROM: '' })).toThrow('RESEND_API_KEY and MAIL_FROM');
-  });
-
-  it('log mode skips the network and masks links in output', async () => {
-    useResend();
+  it('log mode skips delivery and masks links in output', async () => {
+    useGmail();
     environment.MAIL_MODE = 'log';
-    const fetchMock = vi.fn();
-    vi.stubGlobal('fetch', fetchMock);
-    vi.spyOn(console, 'info').mockImplementation(() => undefined);
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const result = await legacyMailer.sendBeneficiaryInvite({ email: delivered, beneficiaryName: 'Test User', ownerName: 'Test Owner', verifyUrl: 'https://example.test/verify?token=secret', declineUrl: 'https://example.test/decline?token=secret' });
     expect(result).toEqual({ sent: false });
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(smtpMocks.sendMail).not.toHaveBeenCalled();
     expect(String(log.mock.calls[0]?.[0])).not.toContain('token=secret');
   });
 });

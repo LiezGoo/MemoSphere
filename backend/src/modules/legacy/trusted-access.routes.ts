@@ -9,6 +9,7 @@ import { verifySameOrigin } from '../../middleware/csrfOrigin.js';
 import { createRateLimiter } from '../../middleware/rateLimiter.js';
 import { createNotification } from '../../utils/notifications.js';
 import { legacyMailer } from './legacy-mailer.js';
+import { appUrl } from '../../utils/app-url.js';
 import { legacyEntryScopeWhere, policyIsReleased } from './legacy-access.js';
 import { signedCloudinaryUrl, verifyCloudinaryAsset } from '../diary/cloudinary.js';
 
@@ -136,8 +137,11 @@ async function notifyFirstPolicyAccess(input: { ownerId: string; ownerUserId: st
   await prisma.legacyAuditLog.create({ data: { ownerId: input.ownerId, policyId: input.policyId, actorType: 'beneficiary', actorId: input.sessionId, action: 'TRUSTED_SESSION_FIRST_ACCESS', metadata: { sessionId: input.sessionId, emailHash: digest(input.email) } } });
   await createNotification({ userId: input.ownerUserId, type: 'SECURITY', title: 'A beneficiary opened shared memories', body: `A trusted beneficiary accessed “${input.policyName}”.`, link: '/legacy-policy', dedupeKey });
   if (environment.MAIL_MODE === 'send') {
-    try { await legacyMailer.send({ template: 'owner_warning', email: input.ownerEmail, subject: 'A beneficiary viewed shared MemoSphere memories', preheader: 'A shared legacy policy was opened.', heading: 'A beneficiary accessed shared memories', body: `A trusted beneficiary accessed “${input.policyName}”.`, actionUrl: environment.APP_BASE_URL ? new URL('/legacy-policy', environment.APP_BASE_URL).toString() : undefined, actionLabel: 'Review shared policy', idempotencyKey: dedupeKey }); }
-    catch { /* Access remains available if owner notification delivery fails. */ }
+    try { await legacyMailer.send({ template: 'owner_warning', email: input.ownerEmail, subject: 'A beneficiary viewed shared MemoSphere memories', preheader: 'A shared legacy policy was opened.', heading: 'A beneficiary accessed shared memories', body: `A trusted beneficiary accessed “${input.policyName}”.`, actionUrl: appUrl('/legacy-policy'), actionLabel: 'Review shared policy', idempotencyKey: dedupeKey }); }
+    catch (error) {
+      const errorCode = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      console.error(JSON.stringify({ level: 'error', event: 'trusted_access_owner_email_failed', errorMessage: error instanceof Error ? error.message : String(error), errorCode }));
+    }
   }
 }
 

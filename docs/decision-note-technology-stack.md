@@ -87,8 +87,8 @@ Each member should run the check on their own machine and fill in their row. Dat
 - Confirm each member's SWI-Prolog installation and that all machines use 64-bit SWI-Prolog 9.x.
 - Confirm Gemini free-tier availability, quotas, and tool-calling support for the selected model/account.
 - Confirm Google OAuth project configuration and add each member as a test user if required.
-- Confirm Resend sender verification and whether the project should use Resend or Brevo.
-- The root and workspace `.env.example` files already exist. Updating them was excluded by this task's create-new-files-only constraint; they do not yet enumerate every `process.env` name found in source.
+- Configure Gmail 2-Step Verification, an App Password, and production `APP_URL` for Gmail SMTP delivery.
+- Root and backend `.env.example` files include placeholder Gmail SMTP and `APP_URL` settings.
 - Current code still contains face-login environment settings even though face login was dropped; those settings are intentionally excluded from the dependency list and example configuration in this note.
 
 ## 7. Risks and mitigations

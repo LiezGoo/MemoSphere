@@ -5,13 +5,10 @@ import { createNotification } from '../../utils/notifications.js';
 import { legacyMailer } from './legacy-mailer.js';
 import { MailDeliveryError } from './legacy-mailer.js';
 import { createOutboxEmailToken } from './email-token.js';
+import { appUrl } from '../../utils/app-url.js';
 
 function hash(value: string) { return createHash('sha256').update(value).digest('hex'); }
-function appUrl(path: string) {
-  return new URL(path, environment.APP_BASE_URL ?? environment.FRONTEND_URL).toString();
-}
 
-const DAILY_RESEND_LIMIT = 100;
 const SEND_SPACING_MS = 125;
 const delay = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 const nextUtcDay = (date: Date) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate() + 1));
@@ -120,22 +117,9 @@ export async function runLegacyJob(now = new Date(), onlyOutboxId?: string) {
     ordered.push(...await prisma.emailOutbox.findMany({ where: { ...ready, ...(onlyOutboxId ? { id: onlyOutboxId } : {}), template: { notIn: ['release', 'invitation', 'owner_warning'] } }, orderBy: { createdAt: 'asc' }, take: 25 - ordered.length }));
   }
   const pending = ordered;
-  let dailySent = 0;
-  if (environment.MAIL_PROVIDER === 'resend' && environment.MAIL_MODE === 'send') {
-    const startOfDay = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-    dailySent = await prisma.emailOutbox.count({ where: { status: 'sent', sentAt: { gte: startOfDay } } });
-  }
   for (let pendingIndex = 0; pendingIndex < ordered.length; pendingIndex += 1) {
     const email = ordered[pendingIndex]!;
     const payload = email.payload as Record<string, unknown>;
-    if (environment.MAIL_PROVIDER === 'resend' && environment.MAIL_MODE === 'send' && dailySent >= DAILY_RESEND_LIMIT) {
-      for (const deferred of ordered.slice(pendingIndex)) {
-        const deferredPayload = deferred.payload as Record<string, unknown>;
-        await prisma.emailOutbox.update({ where: { id: deferred.id }, data: { nextAttemptAt: nextUtcDay(now) } });
-        await notifyEmailOwner(deferredPayload, 'Email sending paused for today', 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', `resend-daily-limit:${now.toISOString().slice(0, 10)}`);
-      }
-      break;
-    }
     try {
       if (email.template === 'invitation') {
         const beneficiaryId = typeof payload.beneficiaryId === 'string' ? payload.beneficiaryId : null;
@@ -193,7 +177,6 @@ export async function runLegacyJob(now = new Date(), onlyOutboxId?: string) {
         await legacyMailer.send({ template: 'password_reset', email: email.toEmail, subject: 'Your MemoSphere password was changed', preheader: 'Your account password was updated.', heading: 'Your password was changed', body: 'Your MemoSphere password was changed. If you did not make this change, contact support.', idempotencyKey: email.idempotencyKey });
       }
       await prisma.emailOutbox.update({ where: { id: email.id }, data: { status: 'sent', sentAt: now, attempts: email.attempts + 1, lastError: null } });
-      if (environment.MAIL_PROVIDER === 'resend' && environment.MAIL_MODE === 'send') dailySent += 1;
       if (email.template === 'release') {
         const policyId = typeof payload.policyId === 'string' ? payload.policyId : null;
         if (policyId) {
@@ -207,14 +190,15 @@ export async function runLegacyJob(now = new Date(), onlyOutboxId?: string) {
     } catch (error) {
       const attempts = email.attempts + 1;
       const safeError = error instanceof Error ? error.message.slice(0, 500) : 'Email delivery failed.';
+      const errorCode = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+      console.error(JSON.stringify({ level: 'error', event: 'mail_outbox_delivery_failed', provider: environment.MAIL_PROVIDER, outboxId: email.id, errorMessage: error instanceof Error ? error.message : String(error), errorCode }));
       if (error instanceof MailDeliveryError && error.kind === 'quota') {
         const resumeAt = error.retryAfterMs ? new Date(now.getTime() + error.retryAfterMs) : nextUtcDay(now);
         await prisma.emailOutbox.update({ where: { id: email.id }, data: { lastError: safeError, nextAttemptAt: resumeAt } });
-        dailySent = DAILY_RESEND_LIMIT;
         for (const deferred of ordered.slice(pendingIndex)) {
           const deferredPayload = deferred.payload as Record<string, unknown>;
           if (deferred.id !== email.id) await prisma.emailOutbox.update({ where: { id: deferred.id }, data: { nextAttemptAt: nextUtcDay(now) } });
-          await notifyEmailOwner(deferredPayload, 'Email sending paused for today', 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', `resend-daily-limit:${now.toISOString().slice(0, 10)}`);
+          await notifyEmailOwner(deferredPayload, 'Email sending paused for today', 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', `mail-daily-limit:${now.toISOString().slice(0, 10)}`);
         }
         break;
       }

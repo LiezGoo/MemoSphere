@@ -14,6 +14,7 @@ import { createNotification } from '../../utils/notifications.js';
 import { MailDeliveryError } from '../legacy/legacy-mailer.js';
 import { createOutboxEmailToken } from '../legacy/email-token.js';
 import { changeBeneficiaryAccessStatus } from './beneficiary-access.service.js';
+import { appUrl } from '../../utils/app-url.js';
 
 const beneficiarySchema = z.object({
   fullName: z.string().trim().min(2).max(100),
@@ -21,7 +22,6 @@ const beneficiarySchema = z.object({
   relationship: z.string().trim().min(1).max(80),
 });
 function hash(value: string) { return createHash('sha256').update(value).digest('hex'); }
-function appUrl(path: string) { return new URL(path, environment.APP_BASE_URL ?? environment.FRONTEND_URL).toString(); }
 function invitationDiagnostic(requestId: string, event: string, details: Record<string, unknown> = {}) {
   console.info(JSON.stringify({ level: 'info', event, requestId, ...details }));
 }
@@ -120,7 +120,7 @@ export function createBeneficiaryRouter(authService: AuthService) {
           data: { status: permanent ? 'failed' : 'pending', attempts: 1, lastError: safeMessage, nextAttemptAt: new Date(Date.now() + retryAfter) },
         });
         if (permanent && error instanceof MailDeliveryError && error.status === 422) await createNotification({ userId: request.authenticatedUserId!, type: 'SECURITY', title: 'Email address could not receive an invitation', body: 'The invitation email could not be delivered because the address is invalid. Update it to try again.', link: '/legacy-policy', dedupeKey: `mail-invalid-address:${outbox.id}` });
-        if (quota) await createNotification({ userId: request.authenticatedUserId!, type: 'SECURITY', title: 'Email sending paused for today', body: 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', link: '/legacy-policy', dedupeKey: `resend-daily-limit:${new Date().toISOString().slice(0, 10)}:${request.authenticatedUserId}` });
+        if (quota) await createNotification({ userId: request.authenticatedUserId!, type: 'SECURITY', title: 'Email sending paused for today', body: 'MemoSphere reached today’s email sending limit. Pending notices will resume tomorrow.', link: '/legacy-policy', dedupeKey: `mail-daily-limit:${new Date().toISOString().slice(0, 10)}:${request.authenticatedUserId}` });
         next(new ServiceUnavailableError('The beneficiary was saved, but the invitation email could not be sent. Please retry.'));
       }
     } catch (error) {
