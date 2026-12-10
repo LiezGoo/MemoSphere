@@ -10,7 +10,8 @@ MemoSphere is a personal diary application with writing assistance, voice transc
 - AI diary conversations with diary-entry citations, plus Gemini-backed writing assistance and emotion classification.
 - Photo uploads through signed Cloudinary requests; audio transcription through Groq.
 - Owner-managed beneficiaries, legacy policies, release and cooling-off workflows, audit records, and Letters of Wishes.
-- Per-user Google Drive OAuth, encrypted token storage, and YouTube playlists/video references.
+- Google Drive file management with per-user OAuth and encrypted token storage: browse accessible file metadata, upload files, and preview, download, rename, or move MemoSphere uploads to Drive trash. Other Drive files can be opened in Google Drive.
+- Saved YouTube playlists and video references.
 
 Feature availability depends on optional provider configuration. Face login additionally requires browser camera access and server key configuration.
 
@@ -42,6 +43,12 @@ flowchart LR
 ```
 
 The frontend lives in `frontend/`; API routes and data access live in `backend/`. Prisma schema and migrations are under `backend/prisma/`. The Next middleware can proxy API requests using `BACKEND_URL` or `NEXT_PUBLIC_API_BASE_URL`; the backend validates configured frontend origins and uses credentialed cookies.
+
+### Feature-oriented organization
+
+MemoSphere uses a pragmatic feature-oriented (domain-first) structure, rather than a strict vertical-slice layout across every layer. Backend routes, services, validation, and tests are grouped by domain under `backend/src/modules/` (for example, `files`, `diary`, and `beneficiary`). Frontend routes and shared UI, API-client, and type code remain in their existing shared locations; feature-specific UI and client behavior can be grouped under `frontend/src/features/`.
+
+This approach was chosen to keep each domain's backend behavior cohesive and easy to find and test, while allowing common frontend and infrastructure code to be reused. It reduces cross-domain coupling without forcing every small or shared piece into a separate feature package or service.
 
 ### Core data model
 
@@ -203,7 +210,7 @@ All routes are mounted in `backend/src/app.ts`; most feature routes require the 
 | `/api/beneficiaries`, `/api/legacy`, `/api/beneficiary-portal` | Beneficiary management, policy release workflows, and beneficiary access. |
 | `/api/policies` | Access policy list/create and validation endpoint (validation is currently unavailable). |
 | `/api/letter-of-wishes` | Read/write Letter of Wishes. |
-| `/api/files` | File metadata and playlist CRUD. |
+| `/api/files` | Google Drive connection, file listing/synchronization and upload, file actions, plus playlist CRUD. |
 | `/api/internal/jobs/run` | `POST`, protected by `X-Cron-Secret`; executes scheduled legacy jobs. |
 
 ## Deployment

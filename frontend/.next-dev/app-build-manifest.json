@@ -35,6 +35,21 @@
       "static/chunks/webpack.js",
       "static/chunks/main-app.js",
       "static/chunks/app/(dashboard)/my-diary/page.js"
+    ],
+    "/(dashboard)/beneficiaries/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/(dashboard)/beneficiaries/page.js"
+    ],
+    "/(dashboard)/legacy-policy/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/(dashboard)/legacy-policy/page.js"
+    ],
+    "/(dashboard)/letter-of-wishes/page": [
+      "static/chunks/webpack.js",
+      "static/chunks/main-app.js",
+      "static/chunks/app/(dashboard)/letter-of-wishes/page.js"
     ]
   }
 }
