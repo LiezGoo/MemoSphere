@@ -390,6 +390,7 @@ model UserFile {
   mime       String   @db.VarChar(150)
   size       BigInt   @db.UnsignedBigInt
   category   String   @db.VarChar(20)
+  isDriveManaged Boolean @default(true) @map("is_drive_managed")
   createdAt  DateTime @default(now()) @map("created_at")
   owner      Owner    @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 

@@ -1,17 +1,60 @@
 import { randomUUID } from 'node:crypto';
 import { prisma } from '../../config/prisma.js';
-import { ConflictError, ProviderFailureError, ResourceNotFound } from '../../exceptions/index.js';
+import { AccessDenied, ConflictError, ProviderFailureError, ResourceNotFound } from '../../exceptions/index.js';
 import { getOwnerForUser } from '../../utils/owner.js';
 import { sanitizeDriveFileName } from './files.validation.js';
 import type { driveUploadSchema, fileCreateSchema, playlistCreateSchema } from './files.validation.js';
-import { googleDriveRequest } from './google-drive.service.js';
+import { getGoogleDriveStatus, googleDriveRequest, listGoogleDriveFiles, type GoogleDriveFile } from './google-drive.service.js';
 import type { z } from 'zod';
 
 const MAX_PLAYLISTS = 30;
 
+async function syncDriveFile(ownerId: string, driveFile: GoogleDriveFile) {
+  let size: bigint;
+  try {
+    size = BigInt(driveFile.size);
+  } catch {
+    throw new ProviderFailureError('Google Drive returned invalid file size metadata. Try again shortly.');
+  }
+  if (size > 18_446_744_073_709_551_615n) {
+    throw new ProviderFailureError('Google Drive returned invalid file size metadata. Try again shortly.');
+  }
+  const modifiedAt = driveFile.modifiedTime ? new Date(driveFile.modifiedTime) : undefined;
+  if (modifiedAt && Number.isNaN(modifiedAt.getTime())) {
+    throw new ProviderFailureError('Google Drive returned invalid file date metadata. Try again shortly.');
+  }
+  await prisma.userFile.upsert({
+    where: { ownerId_driveFileId: { ownerId, driveFileId: driveFile.id } },
+    create: {
+      ownerId,
+      driveFileId: driveFile.id,
+      name: driveFile.name,
+      mime: driveFile.mimeType,
+      size,
+      category: driveFile.mimeType.startsWith('image/') ? 'photo' : 'document',
+      isDriveManaged: false,
+      ...(modifiedAt ? { createdAt: modifiedAt } : {}),
+    },
+    update: { name: driveFile.name, mime: driveFile.mimeType, size },
+  });
+}
+
 export async function listUserFiles(userId: string, category?: string) {
   const owner = await getOwnerForUser(userId);
-  return prisma.userFile.findMany({ where: { ownerId: owner.id, ...(category ? { category } : {}) }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  const where = { ownerId: owner.id, ...(category ? { category } : {}) };
+  const status = await getGoogleDriveStatus(userId);
+  if (status.state !== 'connected') {
+    return prisma.userFile.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  }
+
+  const driveFiles = await listGoogleDriveFiles(userId);
+  for (let offset = 0; offset < driveFiles.length; offset += 10) {
+    await Promise.all(driveFiles.slice(offset, offset + 10).map((driveFile) => syncDriveFile(owner.id, driveFile)));
+  }
+
+  const activeIds = new Set(driveFiles.map((file) => file.id));
+  const records = await prisma.userFile.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }] });
+  return records.map((file) => ({ ...file, availability: activeIds.has(file.driveFileId) ? 'available' as const : 'not_found' as const }));
 }
 
 export async function createUserFile(userId: string, input: z.infer<typeof fileCreateSchema>) {
@@ -87,6 +130,7 @@ export async function getOwnedUserFile(userId: string, id: string) {
 
 export async function getUserDriveFileContent(userId: string, id: string) {
   const file = await getOwnedUserFile(userId, id);
+  if (!file.isDriveManaged) throw new AccessDenied('This file is listed from Google Drive. Open it in Drive to preview or download it.');
   const response = await googleDriveRequest(userId, `/files/${encodeURIComponent(file.driveFileId)}?alt=media`);
   return { file, content: Buffer.from(await response.arrayBuffer()) };
 }
@@ -103,6 +147,7 @@ export async function renameUserFile(userId: string, id: string, name: string) {
   const owner = await getOwnerForUser(userId);
   const file = await prisma.userFile.findFirst({ where: { id, ownerId: owner.id } });
   if (!file) throw new ResourceNotFound('File not found.');
+  if (!file.isDriveManaged) throw new AccessDenied('This file is listed from Google Drive and cannot be renamed from MemoSphere.');
   await googleDriveRequest(userId, `/files/${encodeURIComponent(file.driveFileId)}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
@@ -119,6 +164,7 @@ export async function deleteUserFile(userId: string, id: string) {
   const owner = await getOwnerForUser(userId);
   const file = await prisma.userFile.findFirst({ where: { id, ownerId: owner.id } });
   if (file) {
+    if (!file.isDriveManaged) throw new AccessDenied('This file is listed from Google Drive and cannot be moved to trash from MemoSphere.');
     await googleDriveRequest(userId, `/files/${encodeURIComponent(file.driveFileId)}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },

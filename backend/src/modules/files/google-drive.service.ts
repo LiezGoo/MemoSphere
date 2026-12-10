@@ -2,10 +2,11 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { OAuth2Client } from 'google-auth-library';
 import { environment } from '../../config/environment.js';
 import { prisma } from '../../config/prisma.js';
-import { AccessDenied, ConflictError, GoogleDriveConnectionExpiredError, ProviderFailureError, ResourceNotFound, ServiceUnavailableError } from '../../exceptions/index.js';
+import { AccessDenied, ConflictError, GoogleDriveConnectionExpiredError, GoogleDriveInsufficientPermissionsError, ProviderFailureError, ResourceNotFound, ServiceUnavailableError } from '../../exceptions/index.js';
 import { getOwnerForUser } from '../../utils/owner.js';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const DRIVE_METADATA_SCOPE = 'https://www.googleapis.com/auth/drive.metadata.readonly';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const GOOGLE_API_BASE = 'https://www.googleapis.com/drive/v3';
@@ -112,7 +113,7 @@ export async function createGoogleDriveAuthorizationUrl(userId: string) {
     access_type: 'offline',
     include_granted_scopes: true,
     prompt: 'consent',
-    scope: ['openid', 'email', DRIVE_SCOPE],
+    scope: ['openid', 'email', DRIVE_SCOPE, DRIVE_METADATA_SCOPE],
     state,
   });
 }
@@ -229,11 +230,30 @@ async function getAccessToken(ownerId: string, forceRefresh = false) {
   return (await refreshConnection(connection)).accessToken;
 }
 
-function mapDriveFailure(status: number): never {
+async function mapDriveFailure(status: number, response: Response, path: string): Promise<never> {
+  const result = await response.clone().json().catch(() => undefined) as {
+    error?: { message?: unknown; errors?: Array<{ reason?: unknown }> };
+  } | undefined;
+  const reasons = result?.error?.errors?.map((error) => error.reason).filter((reason): reason is string => typeof reason === 'string') ?? [];
+  console.warn(JSON.stringify({ event: 'google_drive.api_request_failed', status, reasons }));
   if (status === 401) throw new GoogleDriveConnectionExpiredError();
+  const providerMessage = typeof result?.error?.message === 'string' ? result.error.message.toLowerCase() : '';
+  const isScopeFailure = reasons.includes('ACCESS_TOKEN_SCOPE_INSUFFICIENT')
+    || providerMessage.includes('insufficient authentication scopes')
+    || (path.startsWith('/files?') && reasons.includes('insufficientPermissions'));
+  if (status === 403 && isScopeFailure) {
+    throw new GoogleDriveInsufficientPermissionsError();
+  }
+  if (status === 403 && reasons.some((reason) => ['accessNotConfigured', 'SERVICE_DISABLED'].includes(reason))) {
+    throw new ServiceUnavailableError('The Google Drive API is not enabled for the configured Google Cloud project.');
+  }
+  if (status === 403 && reasons.some((reason) => ['rateLimitExceeded', 'userRateLimitExceeded'].includes(reason))) {
+    throw new ProviderFailureError('Google Drive is temporarily unavailable because its API quota was reached. Try again shortly.');
+  }
   if (status === 403) throw new AccessDenied('Google Drive denied this action. Check the connected account and file permissions.');
   if (status === 404) throw new ResourceNotFound('The Google Drive file was not found.');
-  throw new ProviderFailureError('Google Drive is temporarily unavailable. Try again shortly.');
+  if (status === 408 || status === 429 || status >= 500) throw new ProviderFailureError('Google Drive is temporarily unavailable. Try again shortly.');
+  throw new ProviderFailureError('Google Drive rejected the request. Refresh the Files page and retry; contact support if it continues.');
 }
 
 export async function googleDriveRequest(userId: string, path: string, init: RequestInit = {}) {
@@ -254,8 +274,74 @@ export async function googleDriveRequest(userId: string, path: string, init: Req
       await prisma.googleDriveConnection.update({ where: { ownerId }, data: { revokedAt: new Date() } });
     }
   }
-  if (!response.ok) mapDriveFailure(response.status);
+  if (!response.ok) await mapDriveFailure(response.status, response, path);
   return response;
+}
+
+export type GoogleDriveFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+  size: string;
+  modifiedTime: string | null;
+};
+
+const DRIVE_FILE_FIELDS = 'nextPageToken,files(id,name,mimeType,size,modifiedTime)';
+
+export async function listGoogleDriveFiles(userId: string): Promise<GoogleDriveFile[]> {
+  const files: GoogleDriveFile[] = [];
+  const seenPageTokens = new Set<string>();
+  let pageToken: string | undefined;
+
+  do {
+    const query = new URLSearchParams({
+      q: "trashed = false and mimeType != 'application/vnd.google-apps.folder'",
+      pageSize: '1000',
+      fields: DRIVE_FILE_FIELDS,
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (pageToken) query.set('pageToken', pageToken);
+    const response = await googleDriveRequest(userId, `/files?${query.toString()}`);
+    const result = await response.json().catch(() => undefined) as {
+      files?: Array<{ id?: unknown; name?: unknown; mimeType?: unknown; size?: unknown; modifiedTime?: unknown }>;
+      nextPageToken?: unknown;
+    } | undefined;
+    if (!result || !Array.isArray(result.files)) {
+      throw new ProviderFailureError('Google Drive returned an invalid file listing. Try again shortly.');
+    }
+
+    for (const file of result.files) {
+      if (typeof file.id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(file.id)
+        || typeof file.name !== 'string' || file.name.length > 255
+        || typeof file.mimeType !== 'string' || file.mimeType.length > 150
+        || (file.size !== undefined && (typeof file.size !== 'string' || !/^\d+$/.test(file.size)))
+        || (file.modifiedTime !== undefined && typeof file.modifiedTime !== 'string')) {
+        throw new ProviderFailureError('Google Drive returned incomplete file metadata. Try again shortly.');
+      }
+      files.push({
+        id: file.id,
+        name: file.name,
+        mimeType: file.mimeType,
+        size: typeof file.size === 'string' ? file.size : '0',
+        modifiedTime: typeof file.modifiedTime === 'string' ? file.modifiedTime : null,
+      });
+    }
+    if (result.nextPageToken !== undefined && result.nextPageToken !== null) {
+      if (typeof result.nextPageToken !== 'string' || !result.nextPageToken) {
+        throw new ProviderFailureError('Google Drive returned an invalid pagination token. Try again shortly.');
+      }
+      if (seenPageTokens.has(result.nextPageToken)) {
+        throw new ProviderFailureError('Google Drive returned a repeated page token. Try again shortly.');
+      }
+      seenPageTokens.add(result.nextPageToken);
+      pageToken = result.nextPageToken;
+    } else {
+      pageToken = undefined;
+    }
+  } while (pageToken);
+
+  return files;
 }
 
 export async function disconnectGoogleDrive(userId: string) {

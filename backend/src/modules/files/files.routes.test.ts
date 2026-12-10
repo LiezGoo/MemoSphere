@@ -45,6 +45,7 @@ beforeEach(() => {
   drive.consumeState.mockResolvedValue(true);
   drive.completeAuthorization.mockResolvedValue(undefined);
   db.ownerFindUnique.mockImplementation(({ where }: { where: { userId: string } }) => Promise.resolve({ id: where.userId === 'user-a' ? 'owner-a' : 'owner-b' }));
+  db.fileFindFirst.mockResolvedValue(null);
   db.playlistFindFirst.mockResolvedValue(null);
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false }));
 });
@@ -108,7 +109,7 @@ describe('file and playlist ownership', () => {
   });
 
   it('previews and opens only files owned by the authenticated MemoSphere account', async () => {
-    db.fileFindFirst.mockResolvedValue({ id: 'file-a', ownerId: 'owner-a', driveFileId: 'drive_file-123456', name: 'memo.pdf', mime: 'application/pdf', size: BigInt(8), category: 'document', createdAt: new Date() });
+    db.fileFindFirst.mockResolvedValue({ id: 'file-a', ownerId: 'owner-a', driveFileId: 'drive_file-123456', name: 'memo.pdf', mime: 'application/pdf', size: BigInt(8), category: 'document', isDriveManaged: true, createdAt: new Date() });
     drive.googleDriveRequest.mockImplementation(async (_userId: string, path: string) => {
       if (path.includes('alt=media')) return new Response(Buffer.from('pdf data'), { status: 200 });
       return new Response(JSON.stringify({ webViewLink: 'https://drive.google.com/file/d/drive_file-123456/view' }), { status: 200 });
@@ -124,7 +125,7 @@ describe('file and playlist ownership', () => {
   });
 
   it('renames and trashes files in the connected owner’s Drive before updating saved metadata', async () => {
-    const file = { id: 'file-a', ownerId: 'owner-a', driveFileId: 'drive_file-123456', name: 'memo.txt', mime: 'text/plain', size: BigInt(8), category: 'document', createdAt: new Date() };
+    const file = { id: 'file-a', ownerId: 'owner-a', driveFileId: 'drive_file-123456', name: 'memo.txt', mime: 'text/plain', size: BigInt(8), category: 'document', isDriveManaged: true, createdAt: new Date() };
     db.fileFindFirst.mockResolvedValue(file);
     db.fileUpdateMany.mockResolvedValue({ count: 1 });
     db.fileDeleteMany.mockResolvedValue({ count: 1 });

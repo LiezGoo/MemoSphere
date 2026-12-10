@@ -47,8 +47,8 @@ vi.mock('google-auth-library', () => ({
 }));
 
 import { environment } from '../../config/environment.js';
-import { ConflictError, GoogleDriveConnectionExpiredError } from '../../exceptions/index.js';
-import { completeGoogleDriveAuthorization, createGoogleDriveAuthorizationUrl, getGoogleDriveStatus, googleDriveRequest } from './google-drive.service.js';
+import { ConflictError, GoogleDriveConnectionExpiredError, GoogleDriveInsufficientPermissionsError, ProviderFailureError } from '../../exceptions/index.js';
+import { completeGoogleDriveAuthorization, createGoogleDriveAuthorizationUrl, getGoogleDriveStatus, googleDriveRequest, listGoogleDriveFiles } from './google-drive.service.js';
 
 const connections = new Map<string, Record<string, unknown>>();
 const authorizationStates = new Map<string, Record<string, unknown>>();
@@ -107,7 +107,7 @@ describe('Google Drive OAuth token lifecycle', () => {
     const oauthState = new URL(authorizationUrl).searchParams.get('state');
     expect(oauthState).toBeTruthy();
     expect(state.authorizationUrl).toHaveBeenCalledWith(expect.objectContaining({
-      scope: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file'],
+      scope: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive.metadata.readonly'],
       access_type: 'offline',
     }));
     const stateInput = state.stateCreate.mock.calls[0]?.[0].data as { ownerId: string; stateHash: string };
@@ -183,5 +183,52 @@ describe('Google Drive OAuth token lifecycle', () => {
     const [url, init] = vi.mocked(fetch).mock.calls[0]!;
     expect(url).toBe('https://www.googleapis.com/drive/v3/files?fields=id');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer plain-access-token');
+  });
+
+  it('lists files across Drive API pages and returns an empty list for an empty account', async () => {
+    const authorizationUrl = await createGoogleDriveAuthorizationUrl('user-a');
+    const oauthState = new URL(authorizationUrl).searchParams.get('state')!;
+    await completeGoogleDriveAuthorization('user-a', oauthState, 'auth-code');
+    const fetchMock = vi.mocked(fetch);
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({
+      files: [{ id: 'drive-file-123', name: 'notes.pdf', mimeType: 'application/pdf', size: '42', modifiedTime: '2026-12-01T10:00:00.000Z' }],
+      nextPageToken: 'next-page',
+    }), { status: 200 }));
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ files: [] }), { status: 200 }));
+
+    await expect(listGoogleDriveFiles('user-a')).resolves.toEqual([{
+      id: 'drive-file-123',
+      name: 'notes.pdf',
+      mimeType: 'application/pdf',
+      size: '42',
+      modifiedTime: '2026-12-01T10:00:00.000Z',
+    }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams.get('pageSize')).toBe('1000');
+    expect(new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams.get('pageToken')).toBe('next-page');
+
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ files: [] }), { status: 200 }));
+    await expect(listGoogleDriveFiles('user-a')).resolves.toEqual([]);
+  });
+
+  it('distinguishes insufficient OAuth permissions from temporary Google API failures', async () => {
+    const authorizationUrl = await createGoogleDriveAuthorizationUrl('user-a');
+    const oauthState = new URL(authorizationUrl).searchParams.get('state')!;
+    await completeGoogleDriveAuthorization('user-a', oauthState, 'auth-code');
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      error: { errors: [{ reason: 'insufficientPermissions' }], message: 'Insufficient authentication scopes.' },
+    }), { status: 403 }));
+    await expect(googleDriveRequest('user-a', '/files?fields=files(id)')).rejects.toBeInstanceOf(GoogleDriveInsufficientPermissionsError);
+
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('Google unavailable', { status: 503 }));
+    await expect(googleDriveRequest('user-a', '/files')).rejects.toBeInstanceOf(ProviderFailureError);
+
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({
+      error: { errors: [{ reason: 'accessNotConfigured' }], message: 'Drive API disabled.' },
+    }), { status: 403 }));
+    await expect(googleDriveRequest('user-a', '/files')).rejects.toMatchObject({
+      statusCode: 503,
+      message: 'The Google Drive API is not enabled for the configured Google Cloud project.',
+    });
   });
 });

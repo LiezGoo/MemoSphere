@@ -8,7 +8,7 @@ const apiBaseUrl = process.env.NODE_ENV === 'development'
   : '';
 
 export class ApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly requestId?: string, public readonly url?: string, public readonly retryAfterSeconds?: number) {
+  constructor(public readonly status: number, message: string, public readonly requestId?: string, public readonly url?: string, public readonly retryAfterSeconds?: number, public readonly code?: string) {
     super(message);
   }
 }
@@ -48,7 +48,7 @@ export type AssistantReply = {
 export type NotificationItem = { id: string; type: 'COUNTDOWN' | 'REMINDER' | 'REVISION_READY' | 'SECURITY' | 'SYSTEM'; title: string; body: string; link: string | null; isRead: boolean; readAt: string | null; createdAt: string };
 export type Profile = { id: string; fullName: string; email: string; bio: string | null; avatarUrl: string | null; timezone: string; notificationPreferences: { countdown: boolean; reminder: boolean; revision_ready: boolean; system: boolean }; createdAt: string; updatedAt: string };
 export type UserFileCategory = 'photo' | 'document' | 'credential';
-export type UserFile = { id: string; driveFileId: string; name: string; mime: string; size: string; category: UserFileCategory; createdAt: string };
+export type UserFile = { id: string; driveFileId: string; name: string; mime: string; size: string; category: UserFileCategory; createdAt: string; isDriveManaged?: boolean; availability?: 'available' | 'not_found' };
 export type GoogleDriveStatus = { configured: boolean; state: 'not_configured' | 'not_connected' | 'connected' | 'expired'; email: string | null };
 export type UserPlaylist = { id: string; kind?: 'playlist' | 'video'; youtubePlaylistId: string | null; youtubeVideoId?: string | null; startSeconds?: number | null; title: string; position: number; createdAt: string };
 export type LegacyBeneficiaryPolicy = { id: string; name: string; status: string; releaseAt: string | null; releaseReadyAt: string | null; releasedAt: string | null; createdAt: string };
@@ -79,7 +79,7 @@ export async function apiRequest<T>(path: string, options?: RequestInit): Promis
     const message = payload?.error?.message ?? `Request failed with status ${response.status}`;
     const retryAfterHeader = response.headers.get('Retry-After');
     const retryAfterSeconds = retryAfterHeader && Number.isFinite(Number(retryAfterHeader)) ? Math.max(0, Number(retryAfterHeader)) : undefined;
-    throw new ApiError(response.status, response.status === 500 && requestId ? `${message} Reference: ${requestId}` : message, requestId, url, retryAfterSeconds);
+    throw new ApiError(response.status, response.status === 500 && requestId ? `${message} Reference: ${requestId}` : message, requestId, url, retryAfterSeconds, payload?.error?.code);
   }
 
   if (response.status === 204) return undefined as T;

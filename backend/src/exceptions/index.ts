@@ -40,6 +40,7 @@ export class RequestEntityTooLarge extends AppError { constructor(message = 'The
 export class ConflictError extends AppError { constructor(message: string) { super(409, message, 'CONFLICT'); } }
 export class UnauthorizedError extends AppError { constructor(message = 'Incorrect email or password.') { super(401, message, 'UNAUTHORIZED'); } }
 export class GoogleDriveConnectionExpiredError extends AppError { constructor(message = 'Google Drive access expired or was revoked. Reconnect to continue.') { super(401, message, 'GOOGLE_DRIVE_CONNECTION_EXPIRED'); } }
+export class GoogleDriveInsufficientPermissionsError extends AppError { constructor() { super(403, 'Google Drive needs additional authorization to list these files. Reconnect Google Drive and approve the requested access.', 'GOOGLE_DRIVE_INSUFFICIENT_PERMISSIONS'); } }
 export class AccountLockedError extends AppError { constructor(message = 'This account is currently locked.') { super(423, message, 'ACCOUNT_LOCKED'); } }
 export class RateLimitError extends AppError { constructor() { super(429, 'Too many requests. Try again later.', 'RATE_LIMITED'); } }
 export class ServiceUnavailableError extends AppError { constructor(message: string) { super(503, message, 'SERVICE_UNAVAILABLE'); } }

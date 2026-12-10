@@ -22,9 +22,10 @@ function fileCategory(file: File): UserFileCategory | null {
   if (DOCUMENT_MIMES.has(file.type.toLowerCase())) return 'document';
   return null;
 }
-function formatSize(value: string | number) {
+function formatSize(value: string | number, mime?: string) {
   const size = Number(value);
   if (!Number.isFinite(size)) return 'Unknown size';
+  if (size === 0 && mime?.startsWith('application/vnd.google-apps.')) return 'Size not provided';
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
@@ -42,6 +43,7 @@ export default function FilesPage() {
   const [loadingFiles, setLoadingFiles] = useState(true);
   const [loadingPlaylists, setLoadingPlaylists] = useState(true);
   const [filesError, setFilesError] = useState('');
+  const [filesNeedAuthorization, setFilesNeedAuthorization] = useState(false);
   const [playlistsError, setPlaylistsError] = useState('');
   const [playlistLoadReference, setPlaylistLoadReference] = useState('');
   const [category, setCategory] = useState<'all' | UserFileCategory>('all');
@@ -63,9 +65,21 @@ export default function FilesPage() {
   const [playlistBusy, setPlaylistBusy] = useState(false);
   const [playlistChoice, setPlaylistChoice] = useState<'playlist' | 'video'>('playlist');
   const loadFiles = useCallback(async () => {
-    setLoadingFiles(true); setFilesError('');
-    try { setFiles(await filesService.list()); }
-    catch (error) { setFilesError(error instanceof ApiError && error.status === 401 ? 'Your session has expired. Sign in again to see your files.' : 'Your saved file details could not be loaded. Try again.'); }
+    setLoadingFiles(true); setFilesError(''); setFilesNeedAuthorization(false);
+    try { setFiles(await filesService.list()); return true; }
+    catch (error) {
+      if (error instanceof ApiError && error.status === 401 && error.code !== 'GOOGLE_DRIVE_CONNECTION_EXPIRED') setFilesError('Your session has expired. Sign in again to see your files.');
+      else if (error instanceof ApiError && error.code === 'GOOGLE_DRIVE_INSUFFICIENT_PERMISSIONS') {
+        setFilesNeedAuthorization(true);
+        setFilesError('Google Drive needs additional authorization to list your files. Update the Google Drive access below, then retry.');
+      } else if (error instanceof ApiError && error.code === 'GOOGLE_DRIVE_CONNECTION_EXPIRED') {
+        setDriveStatus((current) => ({ configured: true, state: 'expired', email: current?.email ?? null }));
+        setFilesError('Your Google Drive connection needs to be renewed. Reconnect Google Drive, then retry.');
+      } else if (error instanceof ApiError && error.code === 'SERVICE_UNAVAILABLE') setFilesError(error.message);
+      else if (error instanceof ApiError && (error.status === 502 || error.code === 'PROVIDER_FAILURE')) setFilesError('Google Drive is temporarily unavailable. Try again shortly.');
+      else setFilesError('Your files could not be loaded. Try again shortly.');
+      return false;
+    }
     finally { setLoadingFiles(false); }
   }, []);
   const loadPlaylists = useCallback(async () => {
@@ -108,10 +122,15 @@ export default function FilesPage() {
     const url = new URL(window.location.href);
     url.searchParams.delete('googleDrive');
     window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-    void loadDriveStatus().then((status) => {
-      if (result === 'connected') setDriveMessage(status?.state === 'connected' ? 'Google Drive connected successfully.' : 'Google Drive authorization finished, but the connection could not be verified. Reconnect and try again.');
+    void loadDriveStatus().then(async (status) => {
+      if (result === 'connected') {
+        if (status?.state === 'connected') {
+          const filesLoaded = await loadFiles();
+          setDriveMessage(filesLoaded ? 'Google Drive connected successfully.' : 'Google Drive is connected, but file retrieval failed. See the file error below and retry.');
+        } else setDriveMessage('Google Drive authorization finished, but the connection could not be verified. Reconnect and try again.');
+      }
     });
-  }, [loadDriveStatus]);
+  }, [loadDriveStatus, loadFiles]);
   useEffect(() => () => { uploadControllers.current.forEach((controller) => controller.abort()); }, []);
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
 
@@ -248,6 +267,8 @@ export default function FilesPage() {
   const hasBothIds = (() => { try { const parsed = new URL(playlistUrl); return Boolean(parsed.searchParams.get('list') && (parsed.searchParams.get('v') || /^\/(?:shorts|embed|live)\//.test(parsed.pathname) || parsed.hostname === 'youtu.be')); } catch { return false; } })();
 
   const visibleFiles = files.filter((file) => category === 'all' || file.category === category);
+  const activeFiles = visibleFiles.filter((file) => file.availability !== 'not_found');
+  const unavailableFiles = visibleFiles.filter((file) => file.availability === 'not_found');
   const categoryTabKey = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
@@ -275,7 +296,7 @@ export default function FilesPage() {
       <div className={`files-main-column${mobileTab !== 'files' ? ' mobile-hidden' : ''}`}>
         <section className="files-drive-card" aria-label="Google Drive connection">
           <div className="files-drive-icon"><Cloud size={22} /></div><div className="files-drive-copy"><strong>{driveConnected ? 'Google Drive connected' : driveStatus?.state === 'expired' ? 'Google Drive needs reconnecting' : driveStatus?.state === 'not_configured' ? 'Google Drive is not configured' : driveStatusError ? 'Google Drive status unavailable' : 'Your files stay in your Drive'}</strong><span>{driveConnected ? driveStatus.email : driveStatus?.state === 'expired' ? driveStatus.email : 'Connect your own Google Drive to add, preview, and manage files.'}</span></div>
-          {driveConnected ? <button type="button" className="files-secondary-button" disabled={connecting} onClick={() => void disconnectDrive()}>{connecting ? 'Disconnecting…' : 'Disconnect'}</button> : <button type="button" className="files-primary-button" disabled={connecting || driveStatus?.state === 'not_configured'} onClick={() => void connectDrive()}>{connecting ? <><LoaderCircle size={16} className="files-spin" /> Connecting…</> : driveStatus?.state === 'expired' ? 'Reconnect Google Drive' : 'Connect Google Drive'}</button>}
+          {driveConnected ? <><button type="button" className="files-secondary-button" disabled={connecting} onClick={() => void connectDrive()}>{connecting ? 'Updating access…' : 'Update Drive access'}</button><button type="button" className="files-secondary-button" disabled={connecting} onClick={() => void disconnectDrive()}>{connecting ? 'Disconnecting…' : 'Disconnect'}</button></> : <button type="button" className="files-primary-button" disabled={connecting || driveStatus?.state === 'not_configured'} onClick={() => void connectDrive()}>{connecting ? <><LoaderCircle size={16} className="files-spin" /> Connecting…</> : driveStatus?.state === 'expired' ? 'Reconnect Google Drive' : 'Connect Google Drive'}</button>}
         </section>
         {driveStatus?.state === 'not_configured' && <p className="files-notice" role="status">Google Drive has not been configured by the MemoSphere administrator.</p>}
         {driveStatus?.state === 'expired' && <p className="files-error" role="alert">This Google Drive connection expired or was revoked. Reconnect to continue.</p>}
@@ -292,12 +313,17 @@ export default function FilesPage() {
           <div className="files-category-tabs" role="tablist" aria-label="Filter files by category">{(['all', 'photo', 'document', 'credential'] as const).map((value) => <button type="button" role="tab" aria-selected={category === value} className={category === value ? 'is-active' : ''} key={value} onClick={() => setCategory(value)} onKeyDown={categoryTabKey}>{value === 'all' ? 'All' : categoryLabels[value]}</button>)}</div>
           {category === 'credential' && <p className="files-credential-notice" role="note">Upload documents like IDs or certificates. Don&apos;t upload plain-text passwords.</p>}
           {tasks.length > 0 && <div className="files-upload-tasks" aria-label="Uploads">{tasks.map((task) => <div className="files-upload-task" key={task.id}><div><strong>{task.file.name}</strong><span>{task.state === 'uploading' ? `Uploading · ${task.progress}%` : task.state === 'completed' ? 'Uploaded to Google Drive' : task.error}</span></div>{task.state === 'uploading' ? <button type="button" aria-label={`Cancel ${task.file.name}`} onClick={() => cancelUpload(task)}><X size={16} /></button> : task.state === 'failed' ? <button type="button" aria-label={`Retry ${task.file.name}`} onClick={() => void uploadOne(task.file, task.category, task.id)}><RefreshCw size={16} /></button> : <Check size={16} aria-label={task.state === 'completed' ? 'Upload complete' : 'Cancelled'} />}<progress max="100" value={task.progress} aria-label={`${task.file.name} upload progress`} /></div>)}</div>}
-          <div className="files-list-heading"><div><h2>{category === 'all' ? 'Your files' : categoryLabels[category]}</h2><span>{visibleFiles.length} {visibleFiles.length === 1 ? 'file' : 'files'}</span></div><button className="files-icon-button" type="button" aria-label="Refresh files" onClick={() => void loadFiles()}><RefreshCw size={16} /></button></div>
-          {filesError ? <div className="files-state files-state-error" role="alert"><AlertCircle size={20} /><p>{filesError}</p><button type="button" onClick={() => void loadFiles()}>Retry</button></div> : loadingFiles ? <SectionSkeleton message="Preparing your private library..." rows={3} /> : visibleFiles.length === 0 ? <div className="files-empty-state"><FolderOpen size={27} /><strong>No files here yet</strong><span>{category === 'all' ? 'Connect Drive and upload a file to get started.' : `Files in ${categoryLabels[category].toLowerCase()} will appear here.`}</span></div> : <ul className="files-list">{visibleFiles.map((file) => <li className="files-list-item" key={file.id}>
-            <button type="button" className="files-preview-button" aria-label={`Preview ${file.name}`} disabled={!driveConnected || busyFileId === file.id || !(file.mime.startsWith('image/') || file.mime === 'application/pdf')} onClick={() => void driveFileAction(file, 'preview')}>{file.mime.startsWith('image/') ? <FileImage size={21} /> : file.mime === 'application/pdf' ? <FileText size={21} /> : <File size={21} />}</button>
-            <div className="files-item-details"><strong title={file.name}>{file.name}</strong><span>{formatSize(file.size)} · {categoryLabels[file.category]} · {new Date(file.createdAt).toLocaleDateString()}</span></div>
-            <div className="files-item-actions"><button type="button" aria-label={`Download ${file.name}`} title="Download" disabled={!driveConnected || busyFileId === file.id} onClick={() => void driveFileAction(file, 'download')}><Download size={16} /></button><button type="button" aria-label={`Rename ${file.name}`} title="Rename" disabled={!driveConnected || busyFileId === file.id} onClick={() => { setRenameFile(file); setRenameValue(file.name); }}><span aria-hidden="true">Aa</span></button><button type="button" aria-label={`Open ${file.name} in Drive`} title="Open in Drive" disabled={!driveConnected || busyFileId === file.id} onClick={() => void openInDrive(file)}><ExternalLink size={16} /></button><button type="button" aria-label={`Delete ${file.name}`} title="Move to Drive trash" disabled={!driveConnected || busyFileId === file.id} onClick={() => setDeleteFile(file)}>{busyFileId === file.id ? <LoaderCircle size={16} className="files-spin" /> : <Trash2 size={16} />}</button></div>
-          </li>)}</ul>}
+          <div className="files-list-heading"><div><h2>{category === 'all' ? 'Your files' : categoryLabels[category]}</h2><span>{activeFiles.length} {activeFiles.length === 1 ? 'file' : 'files'}</span></div><button className="files-icon-button" type="button" aria-label="Refresh files" onClick={() => void loadFiles()}><RefreshCw size={16} /></button></div>
+          {filesError ? <div className="files-state files-state-error" role="alert"><AlertCircle size={20} /><p>{filesError}</p>{filesNeedAuthorization && <button type="button" onClick={() => void connectDrive()}>Update Google Drive access</button>}<button type="button" onClick={() => void loadFiles()}>Retry</button></div> : loadingFiles ? <SectionSkeleton message="Preparing your private library..." rows={3} /> : activeFiles.length === 0 ? <div className="files-empty-state"><FolderOpen size={27} /><strong>{driveConnected ? 'No accessible files found' : 'No files here yet'}</strong><span>{category === 'all' ? driveConnected ? 'This connected Google Drive account has no accessible files. If you expected files here, select Update Drive access to approve metadata listing.' : 'Connect Drive and upload a file to get started.' : `Files in ${categoryLabels[category].toLowerCase()} will appear here.`}</span></div> : <ul className="files-list">{activeFiles.map((file) => {
+            const managed = file.isDriveManaged !== false;
+            const canPreview = managed && (file.mime.startsWith('image/') || file.mime === 'application/pdf');
+            return <li className="files-list-item" key={file.id}>
+            <button type="button" className="files-preview-button" aria-label={`Preview ${file.name}`} disabled={!driveConnected || !canPreview || busyFileId === file.id} onClick={() => void driveFileAction(file, 'preview')}>{file.mime.startsWith('image/') ? <FileImage size={21} /> : file.mime === 'application/pdf' ? <FileText size={21} /> : <File size={21} />}</button>
+            <div className="files-item-details"><strong title={file.name}>{file.name}</strong><span>{formatSize(file.size, file.mime)} · {file.mime} · {categoryLabels[file.category]} · {new Date(file.createdAt).toLocaleDateString()}</span></div>
+            <div className="files-item-actions"><button type="button" aria-label={`Download ${file.name}`} title={managed ? 'Download' : 'Open this file in Google Drive to download'} disabled={!driveConnected || !managed || busyFileId === file.id} onClick={() => void driveFileAction(file, 'download')}><Download size={16} /></button><button type="button" aria-label={`Rename ${file.name}`} title={managed ? 'Rename' : 'This Drive file cannot be renamed from MemoSphere'} disabled={!driveConnected || !managed || busyFileId === file.id} onClick={() => { setRenameFile(file); setRenameValue(file.name); }}><span aria-hidden="true">Aa</span></button><button type="button" aria-label={`Open ${file.name} in Drive`} title="Open in Drive" disabled={!driveConnected || busyFileId === file.id} onClick={() => void openInDrive(file)}><ExternalLink size={16} /></button><button type="button" aria-label={`Delete ${file.name}`} title={managed ? 'Move to Drive trash' : 'This Drive file cannot be moved to trash from MemoSphere'} disabled={!driveConnected || !managed || busyFileId === file.id} onClick={() => setDeleteFile(file)}>{busyFileId === file.id ? <LoaderCircle size={16} className="files-spin" /> : <Trash2 size={16} />}</button></div>
+          </li>;
+          })}</ul>}
+          {!filesError && !loadingFiles && unavailableFiles.length > 0 && <div className="files-state files-state-error" role="status"><strong>Saved file details not found in this Google Drive account</strong><ul>{unavailableFiles.map((file) => <li key={file.id}>{file.name} <button type="button" aria-label={`Retry checking ${file.name}`} onClick={() => void loadFiles()}>Retry</button></li>)}</ul></div>}
         </div>
       </div>
       <aside className={`files-playlists-panel${mobileTab !== 'playlists' ? ' mobile-hidden' : ''}`} aria-labelledby="files-playlists-title">
