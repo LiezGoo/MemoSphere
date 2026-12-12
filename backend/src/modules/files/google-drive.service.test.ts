@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   authorizationUrl: vi.fn(),
   getToken: vi.fn(),
   verifyIdToken: vi.fn(),
+  getTokenInfo: vi.fn(),
 }));
 
 vi.mock('../../config/prisma.js', () => ({
@@ -43,6 +44,7 @@ vi.mock('google-auth-library', () => ({
     generateAuthUrl(options: unknown) { return state.authorizationUrl(options); }
     getToken(options: unknown) { return state.getToken(options); }
     verifyIdToken(options: unknown) { return state.verifyIdToken(options); }
+    getTokenInfo(options: unknown) { return state.getTokenInfo(options); }
   },
 }));
 
@@ -96,12 +98,43 @@ beforeEach(() => {
     expiry_date: Date.now() + 3_600_000,
   } });
   state.verifyIdToken.mockResolvedValue({ getPayload: () => ({ email: 'drive-user@example.test', email_verified: true }) });
+  state.getTokenInfo.mockResolvedValue({
+    scopes: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive.readonly'],
+  });
   vi.stubGlobal('fetch', vi.fn());
 });
 
 afterEach(() => vi.unstubAllGlobals());
 
 describe('Google Drive OAuth token lifecycle', () => {
+  it('rejects callback completion when required Drive scopes are missing', async () => {
+    state.getTokenInfo.mockResolvedValue({
+      scopes: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file'],
+    });
+    const authorizationUrl = await createGoogleDriveAuthorizationUrl('user-a');
+    const oauthState = new URL(authorizationUrl).searchParams.get('state')!;
+
+    await expect(completeGoogleDriveAuthorization('user-a', oauthState, 'auth-code'))
+      .rejects.toBeInstanceOf(GoogleDriveInsufficientPermissionsError);
+    expect(connections.has('owner-user-a')).toBe(false);
+  });
+
+  it('reports incomplete permissions for an existing connection', async () => {
+    const authorizationUrl = await createGoogleDriveAuthorizationUrl('user-a');
+    const oauthState = new URL(authorizationUrl).searchParams.get('state')!;
+    await completeGoogleDriveAuthorization('user-a', oauthState, 'auth-code');
+
+    state.getTokenInfo.mockResolvedValue({
+      scopes: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file'],
+    });
+    await expect(getGoogleDriveStatus('user-a')).resolves.toEqual({
+      configured: true,
+      state: 'insufficient_permissions',
+      email: 'drive-user@example.test',
+      permissionsVerified: true,
+    });
+  });
+
   it('stores encrypted tokens against the initiating owner and refreshes expired access tokens', async () => {
     const authorizationUrl = await createGoogleDriveAuthorizationUrl('user-a');
     const oauthState = new URL(authorizationUrl).searchParams.get('state');
@@ -125,7 +158,7 @@ describe('Google Drive OAuth token lifecycle', () => {
     saved.accessTokenExpiresAt = new Date(Date.now() - 1000);
     const fetchMock = vi.mocked(fetch);
     fetchMock.mockResolvedValue(new Response(JSON.stringify({ access_token: 'refreshed-access-token', expires_in: 3600 }), { status: 200 }));
-    await expect(getGoogleDriveStatus('user-a')).resolves.toEqual({ configured: true, state: 'connected', email: 'drive-user@example.test' });
+    await expect(getGoogleDriveStatus('user-a')).resolves.toEqual({ configured: true, state: 'connected', email: 'drive-user@example.test', permissionsVerified: true });
     expect(fetchMock).toHaveBeenCalledWith('https://oauth2.googleapis.com/token', expect.objectContaining({ method: 'POST' }));
     expect(saved.encryptedAccessToken).not.toBe('refreshed-access-token');
   });
@@ -150,7 +183,7 @@ describe('Google Drive OAuth token lifecycle', () => {
     const saved = connections.get('owner-user-a')!;
     saved.accessTokenExpiresAt = new Date(Date.now() - 1000);
     vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ error: 'invalid_grant' }), { status: 400 }));
-    await expect(getGoogleDriveStatus('user-a')).resolves.toEqual({ configured: true, state: 'expired', email: 'drive-user@example.test' });
+    await expect(getGoogleDriveStatus('user-a')).resolves.toEqual({ configured: true, state: 'expired', email: 'drive-user@example.test', permissionsVerified: false });
     expect(connections.get('owner-user-a')?.revokedAt).toBeInstanceOf(Date);
   });
 
@@ -170,7 +203,7 @@ describe('Google Drive OAuth token lifecycle', () => {
 
   it('keeps an unconfigured integration distinct from a disconnected account', async () => {
     environment.GOOGLE_TOKEN_ENCRYPTION_KEY = undefined;
-    await expect(getGoogleDriveStatus('user-a')).resolves.toEqual({ configured: false, state: 'not_configured', email: null });
+    await expect(getGoogleDriveStatus('user-a')).resolves.toEqual({ configured: false, state: 'not_configured', email: null, permissionsVerified: false });
     expect(state.connectionFindUnique).not.toHaveBeenCalled();
   });
 

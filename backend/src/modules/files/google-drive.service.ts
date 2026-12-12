@@ -71,6 +71,20 @@ function oauthClient() {
   return new OAuth2Client(settings.clientId, settings.clientSecret, settings.redirectUri);
 }
 
+async function getGrantedScopes(client: OAuth2Client, accessToken: string): Promise<string[] | null> {
+  try {
+    const info = await client.getTokenInfo(accessToken);
+    const scopes = info.scopes;
+    return Array.isArray(scopes) ? scopes.filter((scope): scope is string => typeof scope === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+function hasRequiredDriveScopes(scopes: string[]) {
+  return scopes.includes(DRIVE_SCOPE) && scopes.includes(DRIVE_READONLY_SCOPE);
+}
+
 async function findConnection(ownerId: string) {
   return prisma.googleDriveConnection.findUnique({ where: { ownerId } });
 }
@@ -81,20 +95,27 @@ async function ownerIdForUser(userId: string) {
 }
 
 export async function getGoogleDriveStatus(userId: string) {
-  if (!isConfigured()) return { configured: false, state: 'not_configured' as const, email: null };
+  if (!isConfigured()) return { configured: false, state: 'not_configured' as const, email: null, permissionsVerified: false };
   const connection = await findConnection(await ownerIdForUser(userId));
-  if (!connection) return { configured: true, state: 'not_connected' as const, email: null };
-  if (connection.revokedAt) return { configured: true, state: 'expired' as const, email: connection.email };
+  if (!connection) return { configured: true, state: 'not_connected' as const, email: null, permissionsVerified: false };
+  if (connection.revokedAt) return { configured: true, state: 'expired' as const, email: connection.email, permissionsVerified: false };
   decryptToken(connection.encryptedAccessToken);
+  let accessToken: string;
   if (connection.accessTokenExpiresAt.getTime() <= Date.now() + 60_000) {
     try {
-      await refreshConnection(connection);
+      accessToken = (await refreshConnection(connection)).accessToken;
     } catch (error) {
-      if (error instanceof GoogleDriveConnectionExpiredError) return { configured: true, state: 'expired' as const, email: connection.email };
+      if (error instanceof GoogleDriveConnectionExpiredError) return { configured: true, state: 'expired' as const, email: connection.email, permissionsVerified: false };
       throw error;
     }
+  } else {
+    accessToken = decryptToken(connection.encryptedAccessToken);
   }
-  return { configured: true, state: 'connected' as const, email: connection.email };
+  const scopes = await getGrantedScopes(oauthClient(), accessToken);
+  if (scopes && !hasRequiredDriveScopes(scopes)) {
+    return { configured: true, state: 'insufficient_permissions' as const, email: connection.email, permissionsVerified: true };
+  }
+  return { configured: true, state: 'connected' as const, email: connection.email, permissionsVerified: scopes !== null };
 }
 
 export async function createGoogleDriveAuthorizationUrl(userId: string) {
@@ -161,6 +182,11 @@ export async function completeGoogleDriveAuthorization(userId: string, state: st
     throw new ProviderFailureError('Google could not verify the connected account. Try connecting again.');
   }
   if (!email) throw new ProviderFailureError('Google did not provide a verified account email. Try connecting again.');
+
+  const grantedScopes = await getGrantedScopes(client, tokens.access_token);
+  if (grantedScopes && !hasRequiredDriveScopes(grantedScopes)) {
+    throw new GoogleDriveInsufficientPermissionsError();
+  }
 
   const previous = await findConnection(ownerId);
   const refreshToken = tokens.refresh_token || (previous && !previous.revokedAt ? decryptToken(previous.encryptedRefreshToken) : undefined);

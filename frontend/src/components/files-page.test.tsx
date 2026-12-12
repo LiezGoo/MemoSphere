@@ -104,7 +104,7 @@ describe('Files page Google Drive retrieval states', () => {
     window.history.replaceState({}, '', '/files?googleDrive=connected');
     mocks.list.mockRejectedValue(new ApiError(502, 'Google Drive is temporarily unavailable.', undefined, undefined, undefined, 'PROVIDER_FAILURE'));
     render(<FilesPage />);
-    expect(await screen.findByText('Google Drive is connected, but file retrieval failed. See the file error below and retry.')).toBeTruthy();
+    expect(await screen.findByText('Google Drive authorization completed, but file retrieval failed. Use Retry to check the specific error.')).toBeTruthy();
     expect(screen.queryByText('Google Drive connected successfully.')).toBeNull();
   });
 
@@ -113,6 +113,18 @@ describe('Files page Google Drive retrieval states', () => {
     render(<FilesPage />);
     expect(await screen.findByText(/needs additional authorization to list your files/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Update Google Drive access' })).toBeTruthy();
+  });
+
+  it('does not label incomplete OAuth permissions as connected', async () => {
+    mocks.driveStatus.mockResolvedValue({
+      configured: true,
+      state: 'insufficient_permissions',
+      email: 'drive@example.test',
+      permissionsVerified: true,
+    });
+    render(<FilesPage />);
+    expect(await screen.findByText('Google Drive permissions incomplete')).toBeTruthy();
+    expect(screen.queryByText('Google Drive connected')).toBeNull();
   });
 
   it('shows saved metadata as unavailable without deleting it when Drive no longer lists its file ID', async () => {

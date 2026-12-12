@@ -126,7 +126,9 @@ export default function FilesPage() {
       if (result === 'connected') {
         if (status?.state === 'connected') {
           const filesLoaded = await loadFiles();
-          setDriveMessage(filesLoaded ? 'Google Drive connected successfully.' : 'Google Drive is connected, but file retrieval failed. See the file error below and retry.');
+          setDriveMessage(filesLoaded ? 'Google Drive connected and authorized successfully.' : 'Google Drive authorization completed, but file retrieval failed. Use Retry to check the specific error.');
+        } else if (status?.state === 'insufficient_permissions') {
+          setDriveMessage('Google Drive is connected, but the required file permissions are missing. Update Drive access and approve all requested permissions.');
         } else setDriveMessage('Google Drive authorization finished, but the connection could not be verified. Reconnect and try again.');
       }
     });
@@ -156,6 +158,7 @@ export default function FilesPage() {
   };
 
   const uploadOne = async (file: File, categoryValue: UserFileCategory, taskId: string) => {
+    if (driveStatus?.state === 'insufficient_permissions') { setDriveMessage('Update Google Drive access and approve the required file permissions before uploading.'); setTasks((current) => current.map((task) => task.id === taskId ? { ...task, state: 'failed', error: 'Update Google Drive access before retrying.' } : task)); return; }
     if (driveStatus?.state !== 'connected') { setDriveMessage('Connect Google Drive before uploading.'); setTasks((current) => current.map((task) => task.id === taskId ? { ...task, state: 'failed', error: 'Connect Google Drive before retrying.' } : task)); return; }
     const controller = new AbortController();
     uploadControllers.current.set(taskId, controller);
@@ -287,7 +290,8 @@ export default function FilesPage() {
   };
   const dropFiles = (event: DragEvent<HTMLDivElement>) => { event.preventDefault(); setDragging(false); if (event.dataTransfer.files.length) queueFiles(event.dataTransfer.files); };
   const driveConnected = driveStatus?.state === 'connected';
-  const driveMessageIsNotice = driveMessage.startsWith('Google Drive connected') || driveMessage.startsWith('Google Drive disconnected') || driveMessage.startsWith('Google Drive authorization was cancelled') || driveMessage.startsWith('Google Drive authorization completed');
+  const drivePermissionsMissing = driveStatus?.state === 'insufficient_permissions';
+  const driveMessageIsNotice = driveMessage.startsWith('Google Drive connected') || driveMessage.startsWith('Google Drive disconnected') || driveMessage.startsWith('Google Drive authorization was cancelled') || driveMessage.startsWith('Google Drive authorization completed') || driveMessage.startsWith('Google Drive authorization completed');
 
   return <section className="files-page">
     <header className="files-page-heading"><p className="eyebrow">Your private library</p><h1>Files</h1><p>Keep important files in your own Google Drive and YouTube close by.</p></header>
@@ -295,8 +299,8 @@ export default function FilesPage() {
     <div className="files-page-layout">
       <div className={`files-main-column${mobileTab !== 'files' ? ' mobile-hidden' : ''}`}>
         <section className="files-drive-card" aria-label="Google Drive connection">
-          <div className="files-drive-icon"><Cloud size={22} /></div><div className="files-drive-copy"><strong>{driveConnected ? 'Google Drive connected' : driveStatus?.state === 'expired' ? 'Google Drive needs reconnecting' : driveStatus?.state === 'not_configured' ? 'Google Drive is not configured' : driveStatusError ? 'Google Drive status unavailable' : 'Your files stay in your Drive'}</strong><span>{driveConnected ? driveStatus.email : driveStatus?.state === 'expired' ? driveStatus.email : 'Connect your own Google Drive to add, preview, and manage files.'}</span></div>
-          {driveConnected ? <><button type="button" className="files-secondary-button" disabled={connecting} onClick={() => void connectDrive()}>{connecting ? 'Updating access…' : 'Update Drive access'}</button><button type="button" className="files-secondary-button" disabled={connecting} onClick={() => void disconnectDrive()}>{connecting ? 'Disconnecting…' : 'Disconnect'}</button></> : <button type="button" className="files-primary-button" disabled={connecting || driveStatus?.state === 'not_configured'} onClick={() => void connectDrive()}>{connecting ? <><LoaderCircle size={16} className="files-spin" /> Connecting…</> : driveStatus?.state === 'expired' ? 'Reconnect Google Drive' : 'Connect Google Drive'}</button>}
+          <div className="files-drive-icon"><Cloud size={22} /></div><div className="files-drive-copy"><strong>{driveConnected ? 'Google Drive connected' : drivePermissionsMissing ? 'Google Drive permissions incomplete' : driveStatus?.state === 'expired' ? 'Google Drive needs reconnecting' : driveStatus?.state === 'not_configured' ? 'Google Drive is not configured' : driveStatusError ? 'Google Drive status unavailable' : 'Your files stay in your Drive'}</strong><span>{driveConnected || drivePermissionsMissing ? driveStatus.email : driveStatus?.state === 'expired' ? driveStatus.email : 'Connect your own Google Drive to add, preview, and manage files.'}</span></div>
+          {driveConnected || drivePermissionsMissing ? <><button type="button" className="files-secondary-button" disabled={connecting} onClick={() => void connectDrive()}>{connecting ? 'Updating access…' : 'Update Drive access'}</button>{driveConnected && <button type="button" className="files-secondary-button" disabled={connecting} onClick={() => void disconnectDrive()}>{connecting ? 'Disconnecting…' : 'Disconnect'}</button>}</> : <button type="button" className="files-primary-button" disabled={connecting || driveStatus?.state === 'not_configured'} onClick={() => void connectDrive()}>{connecting ? <><LoaderCircle size={16} className="files-spin" /> Connecting…</> : driveStatus?.state === 'expired' ? 'Reconnect Google Drive' : 'Connect Google Drive'}</button>}
         </section>
         {driveStatus?.state === 'not_configured' && <p className="files-notice" role="status">Google Drive has not been configured by the MemoSphere administrator.</p>}
         {driveStatus?.state === 'expired' && <p className="files-error" role="alert">This Google Drive connection expired or was revoked. Reconnect to continue.</p>}
