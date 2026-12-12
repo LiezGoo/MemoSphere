@@ -6,11 +6,13 @@ import { AccessDenied, ConflictError, GoogleDriveConnectionExpiredError, GoogleD
 import { getOwnerForUser } from '../../utils/owner.js';
 
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const DRIVE_METADATA_SCOPE = 'https://www.googleapis.com/auth/drive.metadata.readonly';
+const DRIVE_READONLY_SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
 const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const GOOGLE_API_BASE = 'https://www.googleapis.com/drive/v3';
+const GOOGLE_UPLOAD_API_BASE = 'https://www.googleapis.com/upload/drive/v3';
 const STATE_TTL_MS = 10 * 60 * 1000;
+const refreshesInProgress = new Map<string, Promise<{ connection: StoredConnection; accessToken: string }>>();
 
 type StoredConnection = NonNullable<Awaited<ReturnType<typeof findConnection>>>;
 
@@ -113,7 +115,7 @@ export async function createGoogleDriveAuthorizationUrl(userId: string) {
     access_type: 'offline',
     include_granted_scopes: true,
     prompt: 'consent',
-    scope: ['openid', 'email', DRIVE_SCOPE, DRIVE_METADATA_SCOPE],
+    scope: ['openid', 'email', DRIVE_SCOPE, DRIVE_READONLY_SCOPE],
     state,
   });
 }
@@ -185,6 +187,18 @@ export async function completeGoogleDriveAuthorization(userId: string, state: st
 }
 
 async function refreshConnection(connection: StoredConnection) {
+  const existingRefresh = refreshesInProgress.get(connection.ownerId);
+  if (existingRefresh) return existingRefresh;
+  const refresh = performRefreshConnection(connection);
+  refreshesInProgress.set(connection.ownerId, refresh);
+  try {
+    return await refresh;
+  } finally {
+    if (refreshesInProgress.get(connection.ownerId) === refresh) refreshesInProgress.delete(connection.ownerId);
+  }
+}
+
+async function performRefreshConnection(connection: StoredConnection) {
   requireConfiguration();
   const { clientId, clientSecret } = getOAuthSettings();
   const body = new URLSearchParams({
@@ -257,12 +271,20 @@ async function mapDriveFailure(status: number, response: Response, path: string)
 }
 
 export async function googleDriveRequest(userId: string, path: string, init: RequestInit = {}) {
+  return googleDriveRequestAtBase(userId, GOOGLE_API_BASE, path, init);
+}
+
+export async function googleDriveUploadRequest(userId: string, path: string, init: RequestInit = {}) {
+  return googleDriveRequestAtBase(userId, GOOGLE_UPLOAD_API_BASE, path, init);
+}
+
+async function googleDriveRequestAtBase(userId: string, apiBase: string, path: string, init: RequestInit = {}) {
   const ownerId = await ownerIdForUser(userId);
   const send = async (accessToken: string) => {
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${accessToken}`);
     try {
-      return await fetch(`${GOOGLE_API_BASE}${path}`, { ...init, headers });
+      return await fetch(`${apiBase}${path}`, { ...init, headers });
     } catch {
       throw new ProviderFailureError('Google Drive is temporarily unavailable. Try again shortly.');
     }

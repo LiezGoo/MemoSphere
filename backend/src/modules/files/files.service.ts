@@ -4,7 +4,7 @@ import { AccessDenied, ConflictError, ProviderFailureError, ResourceNotFound } f
 import { getOwnerForUser } from '../../utils/owner.js';
 import { sanitizeDriveFileName } from './files.validation.js';
 import type { driveUploadSchema, fileCreateSchema, playlistCreateSchema } from './files.validation.js';
-import { getGoogleDriveStatus, googleDriveRequest, listGoogleDriveFiles, type GoogleDriveFile } from './google-drive.service.js';
+import { getGoogleDriveStatus, googleDriveRequest, googleDriveUploadRequest, listGoogleDriveFiles, type GoogleDriveFile } from './google-drive.service.js';
 import type { z } from 'zod';
 
 const MAX_PLAYLISTS = 30;
@@ -100,7 +100,7 @@ export async function uploadUserFile(userId: string, input: z.infer<typeof drive
     content,
     Buffer.from(`\r\n--${boundary}--\r\n`),
   ]);
-  const response = await googleDriveRequest(userId, '/files?uploadType=multipart&fields=id', {
+  const response = await googleDriveUploadRequest(userId, '/files?uploadType=multipart&fields=id', {
     method: 'POST',
     headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
     body,

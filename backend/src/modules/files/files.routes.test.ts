@@ -22,6 +22,7 @@ vi.mock('./google-drive.service.js', () => ({
   consumeGoogleDriveAuthorizationState: drive.consumeState,
   completeGoogleDriveAuthorization: drive.completeAuthorization,
   googleDriveRequest: drive.googleDriveRequest,
+  googleDriveUploadRequest: drive.googleDriveRequest,
 }));
 
 import { createApp } from '../../app.js';

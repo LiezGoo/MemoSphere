@@ -48,7 +48,7 @@ vi.mock('google-auth-library', () => ({
 
 import { environment } from '../../config/environment.js';
 import { ConflictError, GoogleDriveConnectionExpiredError, GoogleDriveInsufficientPermissionsError, ProviderFailureError } from '../../exceptions/index.js';
-import { completeGoogleDriveAuthorization, createGoogleDriveAuthorizationUrl, getGoogleDriveStatus, googleDriveRequest, listGoogleDriveFiles } from './google-drive.service.js';
+import { completeGoogleDriveAuthorization, createGoogleDriveAuthorizationUrl, getGoogleDriveStatus, googleDriveRequest, googleDriveUploadRequest, listGoogleDriveFiles } from './google-drive.service.js';
 
 const connections = new Map<string, Record<string, unknown>>();
 const authorizationStates = new Map<string, Record<string, unknown>>();
@@ -107,7 +107,7 @@ describe('Google Drive OAuth token lifecycle', () => {
     const oauthState = new URL(authorizationUrl).searchParams.get('state');
     expect(oauthState).toBeTruthy();
     expect(state.authorizationUrl).toHaveBeenCalledWith(expect.objectContaining({
-      scope: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive.metadata.readonly'],
+      scope: ['openid', 'email', 'https://www.googleapis.com/auth/drive.file', 'https://www.googleapis.com/auth/drive.readonly'],
       access_type: 'offline',
     }));
     const stateInput = state.stateCreate.mock.calls[0]?.[0].data as { ownerId: string; stateHash: string };
@@ -182,6 +182,23 @@ describe('Google Drive OAuth token lifecycle', () => {
     await expect(googleDriveRequest('user-a', '/files?fields=id')).resolves.toBeInstanceOf(Response);
     const [url, init] = vi.mocked(fetch).mock.calls[0]!;
     expect(url).toBe('https://www.googleapis.com/drive/v3/files?fields=id');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer plain-access-token');
+  });
+
+  it('sends file creation requests to the Google Drive upload endpoint', async () => {
+    const authorizationUrl = await createGoogleDriveAuthorizationUrl('user-a');
+    const oauthState = new URL(authorizationUrl).searchParams.get('state')!;
+    await completeGoogleDriveAuthorization('user-a', oauthState, 'auth-code');
+    vi.mocked(fetch).mockResolvedValue(new Response(JSON.stringify({ id: 'drive-file-123456' }), { status: 200 }));
+
+    await expect(googleDriveUploadRequest('user-a', '/files?uploadType=multipart&fields=id', {
+      method: 'POST',
+      body: Buffer.from('multipart-content'),
+    })).resolves.toBeInstanceOf(Response);
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0]!;
+    expect(url).toBe('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id');
+    expect(init?.method).toBe('POST');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer plain-access-token');
   });
 
